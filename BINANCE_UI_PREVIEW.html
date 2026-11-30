@@ -835,6 +835,26 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 @media(max-width:1150px){.terminalWorkspace{grid-template-columns:155px minmax(0,1fr) 275px;gap:8px}.app{padding:8px!important}}
 @media(max-width:900px){.terminalWorkspace{height:auto;grid-template-columns:minmax(0,1fr);min-height:0}.terminalCenter{height:560px}.terminalWatch .symbolTabs,.terminalWatch .symbolActions{flex-direction:row;flex-wrap:wrap}.terminalWatch .symbolTabs button{width:auto}.terminalTrade{overflow:visible}.app>.kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}.topbar{flex-wrap:wrap}}
 
+
+/* One contextual settings entry; controls never share the same visual slot. */
+#openConfigBtn[hidden]{display:none!important}
+.configPanel{display:flex!important;flex-direction:column;min-width:0;gap:8px}
+.selectedConfigCard{display:grid;gap:8px;min-width:0;padding:4px}
+.selectedConfigTitle{font-size:11px;color:#94a3b8;letter-spacing:.3px;overflow-wrap:anywhere}
+.selectedConfigTitle strong{color:#e5edf5}
+.selectedConfigOverview{white-space:pre-line;overflow-wrap:anywhere;line-height:1.65;font-size:12px;color:#d6e2ee}
+.selectedConfigCard button{width:100%;min-height:34px;white-space:normal}
+.configPanel .autoConfigDetails:not([open]){display:none!important}
+.configPanel .autoConfigDetails[open]>.autoConfigSummary{display:none!important}
+#autoConfigDetails[open]>.autoConfigBody{z-index:3000!important;max-height:85dvh!important;width:min(870px,94vw)!important}
+.terminalTrade .apiPanel .apiActions,.terminalTrade .altActions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:7px!important}
+.terminalTrade .apiPanel .apiActions button,.terminalTrade .altActions button{height:auto!important;min-height:32px!important;white-space:normal!important;overflow-wrap:anywhere;padding:6px!important}
+.terminalTrade .compactHeading{flex-wrap:wrap;gap:5px;height:auto!important}
+.terminalTrade .compactHeading .row{min-width:0}
+.terminalTrade .compactRow{min-width:0;overflow-wrap:anywhere}
+.coinButtons{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.coinButtons button{white-space:normal;min-height:36px}
+@media(max-width:560px){.coinButtons{grid-template-columns:1fr}.coinForm{grid-template-columns:1fr!important}.topbar .controls{height:auto!important;flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -844,7 +864,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
  <div class="controls">
  <span id="connection" class="status">CHƯA KẾT NỐI</span>
  <label class="auto" id="autoWrap" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="enabled" type="checkbox" disabled><span id="autoLabel">AUTO BTC OFF</span></label><label class="auto altOnly" id="altAutoControl" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="altAutoToggle" type="checkbox" disabled><span id="altAutoLabel">AUTO MÃ OFF</span></label>
- <button class="link" type="button" id="openConfigBtn">Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button></div>
+ <button class="link" type="button" id="openConfigBtn" hidden> Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button></div>
 </header>
 <section class="kpis">
  <div class="kpi"><div class="label">Ví</div><div id="wallet" class="value">—</div><div class="detail">USDT · Wallet</div></div>
@@ -860,7 +880,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
  <div class="symbolActions">
   <input id="addSymbolInput" type="text" placeholder="XAU, BTC, ETH..." aria-label="Thêm mã Futures">
   <button id="addSymbolBtn" type="button" class="minor">+ Thêm mã</button>
-  <button id="openCoinSettings" type="button" class="minor altOnly">Cài đặt mã</button>
+  
   <button id="autoAllOff" type="button" class="minor" title="Chỉ tắt AUTO của tất cả coin; không đóng vị thế hoặc hủy STOP/TP trên Binance">DỪNG AUTO TẤT CẢ</button>
   <span class="small" id="unifiedStatus">AUTO mặc định OFF</span>
  </div>
@@ -903,7 +923,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
  </div>
  <div id="altMarketQuote" class="altOnly"><small>USDT PERPETUAL · LAST</small><strong id="altLastPrice">—</strong><small id="altPriceStatus">Đang đồng bộ Binance</small></div>
  </div>
- <div class="panel configPanel">
+ <div class="panel configPanel"><div class="selectedConfigCard"><div class="selectedConfigTitle">CẤU HÌNH LỆNH · <strong id="selectedConfigSymbol">BTCUSDT</strong></div><div id="selectedConfigOverview" class="selectedConfigOverview">Đang đọc cấu hình...</div><button id="openCoinSettings" type="button" class="minor">Chỉnh sửa cấu hình lệnh</button></div>
   <details id="autoConfigDetails" class="autoConfigDetails">
    <summary class="autoConfigSummary">
     <span class="autoConfigHeading">Auto <span class="configVersion">TP v5</span></span>
@@ -1974,6 +1994,8 @@ const unifiedUI=(()=>{
  function choose(symbol){
   if(!model?.rows?.some(x=>x.symbol===symbol))return;
   if(selected===symbol)return;
+  el('autoConfigDetails').open=false;
+  if(el('coinSettingsDialog').open)el('coinSettingsDialog').close();
   selected=symbol;analysis=null;lastRead=0;
   const alt=symbol!=='BTCUSDT';
   document.body.classList.toggle('coinAlt',alt);
@@ -1996,6 +2018,9 @@ const unifiedUI=(()=>{
    btn.onclick=()=>choose(row.symbol);list.append(btn);
   }
   const row=current();if(!row)return;
+  el('selectedConfigSymbol').textContent=selected;
+  const c=row.config;
+  el('selectedConfigOverview').textContent=c ? `${c.marginUSDT??'—'} USDT · ${c.leverage??'—'}x · ${c.side??'—'}\n${c.entryMode??'—'} · SL ${c.slPercent??'—'}%\nTP ${c.tp1Val??'—'} / ${c.tp2Val??'—'} / ${c.tp3Val??'—'} ${c.tpMode==='Points'?'points':'%'}` : 'Chưa có cấu hình';
   el('unifiedPositionCount').textContent=String(model.openPositions??0);
   el('unifiedStatus').textContent=(model.armedCount||0)+' AUTO ON · '+(model.openPositions||0)+' vị thế';
   el('altAutoToggle').checked=!!row.armed;
@@ -2090,7 +2115,8 @@ const unifiedUI=(()=>{
    limitWaitSeconds:Number(el('coinLimitWait').value)};
  }
  el('openCoinSettings').onclick=()=>{
-  const row=current();if(!row||selected==='BTCUSDT')return;
+  if(selected==='BTCUSDT'){el('autoConfigDetails').open=true;return;}
+  const row=current();if(!row)return;
   el('coinSettingsTitle').textContent='Cài đặt riêng · '+selected;
   fillCoinConfig(row.config);
   el('coinSettingsMsg').textContent='';
