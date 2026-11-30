@@ -84,7 +84,7 @@ export class UnifiedPortfolio{
  async verifyContract(symbol){
   if(!validSymbol(symbol))throw Error('Mã Futures USDT không hợp lệ');
   const info=await this.exchangeInfo();
-  const market=info.symbols.find(row=>row.symbol===symbol&&row.contractType==='PERPETUAL'&&
+  const market=info.symbols.find(row=>row.symbol===symbol&&['PERPETUAL','TRADIFI_PERPETUAL'].includes(row.contractType)&&
     row.status==='TRADING'&&row.quoteAsset==='USDT'&&row.marginAsset==='USDT');
   if(!market)throw Error(symbol+' không phải USDT Perpetual đang giao dịch trên Binance');
   return market;

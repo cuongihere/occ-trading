@@ -229,9 +229,10 @@ export class BrowserFutures{
   if(!Array.isArray(algos))throw Error('Binance /fapi/v1/openAlgoOrders: phản hồi không phải danh sách');
   if(!info||!Array.isArray(info.symbols))
    throw Error('Binance /fapi/v1/exchangeInfo: thiếu thông tin hợp đồng');
-  const market=info.symbols.find(x=>x?.symbol===this.symbol&&x.contractType==='PERPETUAL'&&x.status==='TRADING'&&
-   (x.quoteAsset==='USDT'||(this.symbol==='BTCUSDT'&&x.quoteAsset==null)));
-  if(!market)throw Error('Binance /fapi/v1/exchangeInfo: BTCUSDT Perpetual chưa ở trạng thái TRADING');
+  const market=info.symbols.find(x=>x?.symbol===this.symbol&&['PERPETUAL','TRADIFI_PERPETUAL'].includes(x.contractType)&&x.status==='TRADING'&&
+   (x.quoteAsset==='USDT'||(this.symbol==='BTCUSDT'&&x.quoteAsset==null))&&
+   (x.marginAsset==='USDT'||(this.symbol==='BTCUSDT'&&x.marginAsset==null)));
+  if(!market)throw Error('Binance /fapi/v1/exchangeInfo: '+this.symbol+' Perpetual chưa ở trạng thái TRADING');
   const f=k=>market?.filters?.find(x=>x.filterType===k);
   const marketLot=f('MARKET_LOT_SIZE'),regularLot=f('LOT_SIZE');
   const lot=marketLot&&Number(marketLot.stepSize)>0&&Number(marketLot.minQty)>0?marketLot:regularLot;
@@ -265,7 +266,7 @@ export class BrowserFutures{
   const markPrice=p?Number(p.markPrice??0):null;
   const liquidationPrice=p?Number(p.liquidationPrice??0):null;
   this.account={
-   symbol:this.symbol,contractType:'PERPETUAL',dualSidePosition:mode.dualSidePosition,
+   symbol:this.symbol,contractType:market.contractType,dualSidePosition:mode.dualSidePosition,
    marginType:c.marginType,leverage,canTrade:account.canTrade===true,
    hasOtherPositions:Array.isArray(account.positions)&&account.positions.some(
     x=>x.symbol!==this.symbol&&Number(x.positionAmt)!==0&&

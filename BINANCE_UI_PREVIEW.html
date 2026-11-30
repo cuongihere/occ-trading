@@ -750,6 +750,48 @@ body:not(.coinAlt) #altPositionSection{display:none!important}
 .coinForm input,.coinForm select{width:100%;min-width:0;padding:5px;border-radius:5px;background:#0b1d2e;color:#ecf8ff;border:1px solid #41627c}
 .coinButtons{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
 @media(max-width:900px){.altRisk{grid-template-columns:repeat(3,minmax(0,1fr))}.coinForm{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* OCC terminal theme: neutral surfaces, semantic risk colors, readable density. */
+:root{--terminal-bg:#0b1018;--terminal-surface:#111923;--terminal-edge:#263342;--terminal-text:#e5edf5;--terminal-muted:#94a3b8;--terminal-accent:#65c8e6;background:var(--terminal-bg);color:var(--terminal-text)}
+body{background:var(--terminal-bg);font-variant-numeric:tabular-nums}
+.app{max-width:1920px!important;padding:12px 16px!important;gap:8px!important}
+.topbar{border-bottom:1px solid var(--terminal-edge);padding:0 2px 7px}
+.brand{font-size:18px!important;letter-spacing:.15px;font-weight:750}
+.kpi,.panel,.portfolioTable,.symbolStrip{background:var(--terminal-surface)!important;border:1px solid var(--terminal-edge)!important;border-radius:8px!important;box-shadow:none!important}
+.kpi{border-top:2px solid #435269!important;padding:7px 12px!important}
+.kpi .label{color:var(--terminal-muted)!important;font-size:10px!important;letter-spacing:.55px}
+.kpi .value{font-size:21px!important;font-weight:700;line-height:1.1;letter-spacing:-.4px}
+.small,.muted,.positionGrid .label{color:var(--terminal-muted)!important}
+button,.link,select,input:not([type=checkbox]){border-radius:6px!important}
+button:not(.primary):not(.manualClose):not(.manualTp):not(.active),.link{background:#1a2532!important;border-color:#344354!important;color:#d6e2ee!important}
+button:not(:disabled):hover{filter:brightness(1.2)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--terminal-accent);outline-offset:2px}
+.status,.auto{border-radius:6px!important}
+.status.ok,.auto.on{background:#12352b!important;color:#81e6b4!important;border-color:#285743!important}
+.status.bad{background:#48252d!important;color:#ffb4bd!important}
+.auto.halted{background:#503724!important;border-color:#d39a5a!important}
+.marketTicker{background:#111923!important;border-color:#394857!important;box-shadow:none!important;border-radius:7px!important}
+.marketTicker .quoteValue{text-shadow:none!important;color:#f2d18a!important}
+.marketTicker.stale .quoteValue{color:#8b9bb0!important}
+.positive{color:#5bd6a0!important}.negative{color:#ff8292!important}
+.symbolTabs button.active{background:#183c49!important;border-color:#56b7d2!important;color:#d2f5ff!important}
+.symbolActions input[type=text]{width:155px!important}
+.symbolStrip{padding:7px 10px!important;margin:0!important}
+.portfolioTable{padding:7px 10px!important;margin-top:0!important}
+.portfolioTable th,.portfolioTable td{border-color:var(--terminal-edge)!important;padding:7px 10px!important}
+.portfolioTable th{background:#151f2b!important;color:#aab9ca!important;font-weight:600}
+.portfolioTable tr:hover{background:#1b2938!important}
+.positionEmpty,.altRisk>div,.riskMetric,.riskLine{background:#0e1620!important;border-color:#2b3948!important}
+.coinDialog,#autoConfigDetails[open]>.autoConfigBody,.apiPanel #credentialEditor[open]{background:#151f2b!important;border-color:#394857!important}
+@media(min-width:1040px) and (min-height:760px){
+ .app{grid-template-rows:40px 66px 64px minmax(340px,1fr) 132px!important}
+ .kpi{height:66px!important}
+ .topgrid>.panel,.pricePanel .marketTicker{height:64px!important}
+ .positionSection>.accountPanel{padding:8px 12px!important;gap:5px 12px!important}
+ .positionSection .positionGrid strong{font-size:14px!important}
+ .positionSection .positionGrid .label,.positionSection .botState{font-size:11px!important}
+}
+
 </style>
 </head>
 <body>
@@ -884,8 +926,8 @@ body:not(.coinAlt) #altPositionSection{display:none!important}
 <section class="symbolStrip" aria-label="Chọn coin giao dịch">
  <div id="symbolTabs" class="symbolTabs"><button type="button" class="active">BTCUSDT</button></div>
  <div class="symbolActions">
-  <input id="addSymbolInput" type="text" placeholder="ETHUSDT, SOLUSDT" aria-label="Thêm mã coin">
-  <button id="addSymbolBtn" type="button" class="minor">+ Coin</button>
+  <input id="addSymbolInput" type="text" placeholder="XAU, BTC, ETH..." aria-label="Thêm mã Futures">
+  <button id="addSymbolBtn" type="button" class="minor">+ Thêm mã</button>
   <button id="openCoinSettings" type="button" class="minor altOnly">Cài đặt mã</button>
   <button id="autoAllOff" type="button" class="minor" title="Chỉ tắt AUTO của tất cả coin; không đóng vị thế hoặc hủy STOP/TP trên Binance">DỪNG AUTO TẤT CẢ</button>
   <span class="small" id="unifiedStatus">AUTO mặc định OFF</span>
