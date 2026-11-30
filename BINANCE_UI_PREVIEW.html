@@ -792,6 +792,49 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
  .positionSection .positionGrid .label,.positionSection .botState{font-size:11px!important}
 }
 
+
+/* Three-column terminal layout. All original trading controls remain mounted. */
+.app{display:flex!important;flex-direction:column!important;height:auto!important;max-height:none!important;min-height:100dvh!important;overflow:visible!important;max-width:none!important;gap:12px!important;padding:12px 16px!important}
+.app>.topbar{flex:none;min-height:40px!important}.app>.kpis{flex:none;min-height:60px!important}
+.terminalWorkspace{display:grid;grid-template-columns:minmax(165px,190px) minmax(0,1fr) minmax(290px,335px);gap:12px;min-height:560px;height:calc(100dvh - 265px);align-items:stretch}
+.terminalWatch,.terminalTrade{background:#111923;border:1px solid #263342;border-radius:8px;min-width:0;display:flex;flex-direction:column;gap:10px;padding:10px;overflow:auto}
+.terminalHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0 10px;border-bottom:1px solid #263342;color:#d6e2ee;font-weight:700;font-size:11px;letter-spacing:.55px}.terminalHeading small{color:#8fa2b7;font-size:10px;font-weight:500}
+.terminalWatch .symbolStrip{display:flex!important;flex-direction:column;align-items:stretch;background:transparent!important;border:0!important;padding:0!important;gap:12px}
+.terminalWatch .symbolTabs{display:flex;flex-direction:column;align-items:stretch;min-width:0;flex:none;gap:5px}
+.terminalWatch .symbolTabs button{text-align:left;padding:10px!important;font-size:12px!important;width:100%}
+.terminalWatch .symbolActions{display:flex;flex-direction:column;align-items:stretch;gap:7px}
+.terminalWatch .symbolActions input[type=text]{width:100%!important;height:34px!important}.terminalWatch .symbolActions button{min-height:34px;white-space:normal}
+.terminalCenter{min-width:0;min-height:0;display:flex}.terminalCenter .chartWorkbench{width:100%;height:100%;flex:1;min-height:0!important}
+.terminalCenter .chartWorkbenchTop{flex:0 0 38px!important;min-height:38px!important;max-height:38px!important;background:#151f2b!important}
+.terminalCenter #tradeCompareFrame{min-height:0!important;height:100%!important}
+.terminalTrade .topgrid{display:flex!important;flex-direction:column;gap:8px!important;margin:0!important}
+.terminalTrade .topgrid>.panel{height:auto!important;min-height:0!important;max-height:none!important;padding:8px!important}
+.terminalTrade .pricePanel{order:-2}.terminalTrade .configPanel{order:-1}
+.terminalTrade .pricePanel .marketTicker{height:auto!important;min-height:86px!important;max-height:none!important;border:0!important}
+.terminalTrade .pricePanel .quoteValue{font-size:32px!important;line-height:1.15!important}
+.terminalTrade .apiPanel{display:flex!important;flex-direction:column;align-items:stretch;gap:7px}
+.terminalTrade .apiPanel .apiActions{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.terminalTrade .apiPanel #apiError{position:static!important;max-width:none!important;margin:0!important}
+.terminalTrade .apiPanel #lastSync{display:block!important}
+.terminalTrade .positionSection{overflow:visible!important;min-height:0!important}
+.terminalTrade .positionSection>.accountPanel{display:flex!important;flex-direction:column;height:auto!important;overflow:visible!important;gap:9px!important;padding:10px!important}
+.terminalTrade .positionSection .riskHeadline{max-width:none!important;white-space:normal!important;font-size:11px!important}
+.terminalTrade .positionSection .positionGrid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+.terminalTrade .positionSection .positionGrid strong{font-size:15px!important;white-space:normal!important;overflow-wrap:anywhere}
+.terminalTrade .positionSection .botState{font-size:11px!important;gap:5px!important}
+.terminalTrade .positionSection .compactOutcomes{overflow:visible!important;flex:none!important;padding:4px!important}
+.terminalTrade .positionSection .compactRows{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:5px!important}
+.terminalTrade .positionSection .compactRow{min-height:66px!important}
+.terminalTrade .positionSection .manualExitBar{height:auto!important;flex:auto!important;flex-wrap:wrap}
+.terminalTrade .positionSection #manualActionStatus,.terminalTrade .positionSection #repairProtectionStatus{display:block!important;white-space:normal!important}
+.terminalTrade .positionSection #riskAlerts{max-height:none!important;overflow:visible!important}
+.terminalTrade .positionEmpty{min-height:48px;padding:8px;text-align:center}
+.terminalTrade .altRisk{grid-template-columns:repeat(2,minmax(0,1fr))}
+.terminalTrade #altPositionSection>.panel{padding:10px}
+.app>.portfolioTable{flex:none;min-height:100px}.portfolioTable .scroll{max-height:220px}
+@media(max-width:1150px){.terminalWorkspace{grid-template-columns:155px minmax(0,1fr) 275px;gap:8px}.app{padding:8px!important}}
+@media(max-width:900px){.terminalWorkspace{height:auto;grid-template-columns:minmax(0,1fr);min-height:0}.terminalCenter{height:560px}.terminalWatch .symbolTabs,.terminalWatch .symbolActions{flex-direction:row;flex-wrap:wrap}.terminalWatch .symbolTabs button{width:auto}.terminalTrade{overflow:visible}.app>.kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}.topbar{flex-wrap:wrap}}
+
 </style>
 </head>
 <body>
@@ -811,7 +854,31 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
  <div class="kpi"><div class="label">Vị thế mở</div><div id="unifiedPositionCount" class="value">0</div><span id="btcPosition" hidden>—</span><div class="detail">Các mã đang quản lý</div></div>
  <div class="kpi" title="Binance Income BTCUSDT toàn tài khoản · Realized P&L + phí + funding, không gồm lãi/lỗ chưa chốt. Chỉ hiển thị tổng 30 ngày sau khi quét đủ dữ liệu."><div class="label" id="binanceIncomeTitle">P&L Binance BTC · 30 ngày</div><div id="binanceIncomeTotal" class="value">—</div><div id="incomeKpiDetail" class="detail">Đang đối soát Binance Income 30 ngày</div></div>
 </section>
-<section class="topgrid">
+<main class="terminalWorkspace">
+<aside class="terminalWatch"><div class="terminalHeading"><span>THỊ TRƯỜNG</span><small>USDⓈ-M</small></div><section class="symbolStrip" aria-label="Chọn coin giao dịch">
+ <div id="symbolTabs" class="symbolTabs"><button type="button" class="active">BTCUSDT</button></div>
+ <div class="symbolActions">
+  <input id="addSymbolInput" type="text" placeholder="XAU, BTC, ETH..." aria-label="Thêm mã Futures">
+  <button id="addSymbolBtn" type="button" class="minor">+ Thêm mã</button>
+  <button id="openCoinSettings" type="button" class="minor altOnly">Cài đặt mã</button>
+  <button id="autoAllOff" type="button" class="minor" title="Chỉ tắt AUTO của tất cả coin; không đóng vị thế hoặc hủy STOP/TP trên Binance">DỪNG AUTO TẤT CẢ</button>
+  <span class="small" id="unifiedStatus">AUTO mặc định OFF</span>
+ </div>
+</section>
+</aside>
+<div class="terminalCenter"><section class="chartWorkbench panel" id="chartWorkbench" aria-label="Biểu đồ BTCUSDT và lệnh OCC thực tế trên Binance">
+ <div class="chartWorkbenchTop">
+  <div class="chartWorkbenchTitle"><strong id="selectedChartTitle">BTCUSDT · Lệnh OCC</strong></div>
+  <div class="chartWorkbenchActions">
+   <span class="chartReadonly">LIVE · CHỈ ĐỌC</span>
+   <a id="selectedChartExpand" href="/occ-compare?view=real" class="chartExpand" target="_blank" rel="noopener noreferrer">Mở rộng</a>
+  </div>
+ </div>
+ <iframe id="tradeCompareFrame" title="Biểu đồ nến thật BTCUSDT và lệnh OCC thực tế trên Binance"
+  src="/occ-compare?embed=1&view=real" loading="eager" referrerpolicy="no-referrer"></iframe>
+</section>
+</div>
+<aside class="terminalTrade"><div class="terminalHeading"><span>QUẢN LÝ GIAO DỊCH</span><small>LIVE</small></div><section class="topgrid">
  <div class="panel apiPanel">
   <h2>Binance</h2>
   <div class="row"><span id="apiStatusText">Chưa kết nối</span><span class="small" id="savedInfo"></span></div>
@@ -923,27 +990,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   </details>
  </div>
 </section>
-<section class="symbolStrip" aria-label="Chọn coin giao dịch">
- <div id="symbolTabs" class="symbolTabs"><button type="button" class="active">BTCUSDT</button></div>
- <div class="symbolActions">
-  <input id="addSymbolInput" type="text" placeholder="XAU, BTC, ETH..." aria-label="Thêm mã Futures">
-  <button id="addSymbolBtn" type="button" class="minor">+ Thêm mã</button>
-  <button id="openCoinSettings" type="button" class="minor altOnly">Cài đặt mã</button>
-  <button id="autoAllOff" type="button" class="minor" title="Chỉ tắt AUTO của tất cả coin; không đóng vị thế hoặc hủy STOP/TP trên Binance">DỪNG AUTO TẤT CẢ</button>
-  <span class="small" id="unifiedStatus">AUTO mặc định OFF</span>
- </div>
-</section>
-<section class="chartWorkbench panel" id="chartWorkbench" aria-label="Biểu đồ BTCUSDT và lệnh OCC thực tế trên Binance">
- <div class="chartWorkbenchTop">
-  <div class="chartWorkbenchTitle"><strong id="selectedChartTitle">BTCUSDT · Lệnh OCC</strong></div>
-  <div class="chartWorkbenchActions">
-   <span class="chartReadonly">LIVE · CHỈ ĐỌC</span>
-   <a id="selectedChartExpand" href="/occ-compare?view=real" class="chartExpand" target="_blank" rel="noopener noreferrer">Mở rộng</a>
-  </div>
- </div>
- <iframe id="tradeCompareFrame" title="Biểu đồ nến thật BTCUSDT và lệnh OCC thực tế trên Binance"
-  src="/occ-compare?embed=1&view=real" loading="eager" referrerpolicy="no-referrer"></iframe>
-</section>
 <section id="btcPositionSection" class="positionSection" aria-label="Vị thế BTCUSDT và quản lý chốt lời">
  <div class="panel accountPanel">
   <h2>Vị thế · Bot</h2>
@@ -1015,6 +1061,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   <tbody id="altHistoryRows"><tr><td colspan="6">Chưa có giao dịch đối soát</td></tr></tbody></table></div>
  </details>
 </div></section>
+</aside>
+</main>
 <section id="unifiedPositions" class="portfolioTable">
  <strong>Vị thế & AUTO · Tất cả mã</strong><span id="unifiedPortfolioSummary" class="small" style="float:right">Đang đồng bộ Binance…</span>
  <div class="scroll"><table><thead><tr><th>Coin</th><th>AUTO</th><th>Chiều</th>
