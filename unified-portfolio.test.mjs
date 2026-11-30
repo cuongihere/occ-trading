@@ -19,6 +19,8 @@ function fixture(t,{now=Date.now()}={}){
   calls.push({path,params});
   if(path==='/fapi/v1/exchangeInfo')return {symbols:[
    market('BTCUSDT'),market('ETHUSDT'),market('SOLUSDT'),
+   {...market('XAUUSDT'),contractType:'TRADIFI_PERPETUAL'},
+   {...market('XAGUSDT'),contractType:'TRADIFI_PERPETUAL'},
    {...market('XRPUSDT'),contractType:'CURRENT_QUARTER'},
    {...market('BNBUSDT'),status:'BREAK'},
    {...market('LTCUSDT'),marginAsset:'USDC'}
@@ -148,4 +150,13 @@ test('Square publisher is never attached to non-BTC executors',async t=>{
  btc.notifySquareProtected({entry:{symbol:'BTCUSDT'}});
  await Promise.resolve();await Promise.resolve();
  assert.equal(posts,1);
+});
+
+test('TradFi USDT perpetuals can be added without arming or sending orders',async t=>{
+ const {p}=fixture(t);
+ for(const symbol of ['XAUUSDT','XAGUSDT']){
+  await p.add(symbol);
+  assert.equal(p.get(symbol).armed,false);
+  assert.equal(p.get(symbol).api,null);
+ }
 });
