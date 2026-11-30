@@ -855,6 +855,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .coinButtons{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .coinButtons button{white-space:normal;min-height:36px}
 @media(max-width:560px){.coinButtons{grid-template-columns:1fr}.coinForm{grid-template-columns:1fr!important}.topbar .controls{height:auto!important;flex-wrap:wrap}}
+
+/* Per-market controls: one card, one symbol selector and two separate actions. */
+.terminalWatch .symbolTabs{overflow:visible!important}
+.watchCard{display:grid;gap:6px;padding:6px;border:1px solid #263342;border-radius:7px;background:#0e1620;min-width:0}
+.watchCard.selected{border-color:#56b7d2}
+.terminalWatch .watchCard>button{width:100%;text-align:left}
+.watchCardActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.terminalWatch .watchCardActions button{width:100%;min-width:0;min-height:32px;padding:5px 3px!important;font-size:10px!important;text-align:center;white-space:normal;overflow-wrap:anywhere}
+.terminalWatch .watchAuto.isOn{background:#12352b!important;color:#81e6b4!important;border-color:#285743!important}
+.terminalWatch .watchAuto.isHalted{border-color:#d39a5a!important}
+#autoWrap,#altAutoControl{display:none!important}
+body.coinAlt #altAutoControl{display:none!important}
+.selectedConfigCard #openCoinSettings{display:none!important}
+@media(max-width:900px){.terminalWatch .watchCard{flex:1 1 155px}}
 </style>
 </head>
 <body>
@@ -1977,6 +1991,7 @@ setInterval(squareRefresh,30000);
 const unifiedUI=(()=>{
  const el=id=>document.getElementById(id);
  let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0;
+ const pendingAuto=new Set();
  const current=()=>model?.rows?.find(row=>row.symbol===selected)||null;
  const msg=text=>{el('altActionStatus').textContent=String(text||'');};
  async function control(action,data={}){
@@ -2015,7 +2030,35 @@ const unifiedUI=(()=>{
    const btn=document.createElement('button');btn.type='button';btn.textContent=row.symbol;
    btn.className=(selected===row.symbol?'active ':'')+(row.armed?'armed':'');
    btn.title=row.error||'Chọn biểu đồ và vị thế '+row.symbol;
-   btn.onclick=()=>choose(row.symbol);list.append(btn);
+   btn.onclick=()=>choose(row.symbol);
+   const card=document.createElement('div');card.className='watchCard'+(selected===row.symbol?' selected':'');
+   const actions=document.createElement('div');actions.className='watchCardActions';
+   const settings=document.createElement('button');settings.type='button';settings.className='minor watchSettings';settings.textContent='Settings';settings.title='Cài đặt lệnh '+row.symbol;
+   settings.onclick=()=>{choose(row.symbol);el('openCoinSettings').click();};
+   const auto=document.createElement('button');auto.type='button';auto.className='watchAuto'+(row.armed?' isOn':'')+(row.halted?' isHalted':'');
+   auto.textContent=row.armed?'AUTO ON':row.halted?'AUTO LOCK':'AUTO OFF';auto.setAttribute('aria-pressed',String(!!row.armed));
+   auto.title=(row.armed?'Tắt':'Bật')+' AUTO '+row.symbol;
+   auto.disabled=pendingAuto.has(row.symbol)||!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit));
+   auto.onclick=async()=>{
+    if(pendingAuto.has(row.symbol))return;
+    pendingAuto.add(row.symbol);auto.disabled=true;
+    try{
+     if(row.symbol==='BTCUSDT'){
+      const toggle=el('enabled');
+      if(toggle.disabled)throw Error('BTCUSDT chưa sẵn sàng; kiểm tra kết nối và cấu hình');
+      toggle.checked=!row.armed;await toggle.onchange();
+     }else if(row.armed){await control('off',{symbol:row.symbol});}
+     else{
+      const warning='BẬT AUTO '+row.symbol+' FUTURES TIỀN THẬT theo OCC, có thể mất vốn?'+(row.config?.reverseOnSignal?' Đảo chiều MARKET đang ON.':'');
+      if(!confirm(warning))return;
+      const expected='CHAP NHAN '+row.symbol+' FUTURES';
+      if(prompt('Nhập '+expected+':')!==expected)throw Error('Chưa xác nhận');
+      await control('on',{symbol:row.symbol,confirmation:expected});
+     }
+    }catch(e){alert(row.symbol+': '+e.message);}
+    finally{pendingAuto.delete(row.symbol);await refresh();render();}
+   };
+   actions.append(settings,auto);card.append(btn,actions);list.append(card);
   }
   const row=current();if(!row)return;
   el('selectedConfigSymbol').textContent=selected;
