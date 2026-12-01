@@ -239,7 +239,7 @@ test('Windows portable bundles the LIMIT executor imported by Futures service',(
  const builder=read('BUILD_PORTABLE.ps1');
  const service=read('futures-browser-service.mjs'),portfolio=read('unified-portfolio.mjs');
  assert.match(builder,/'futures-limit-entry\.mjs'/);
- assert.match(service,/import \{installLimitEntry\} from '\.\/futures-limit-entry\.mjs'/);
+ assert.match(service,/import\s+\{[^}]*\binstallLimitEntry\b[^}]*\}\s+from\s+['"]\.\/futures-limit-entry\.mjs['"]/);
  assert.match(read('server.mjs'),/setInterval\(\(\)=>portfolio\.pollLimits\(\)[^\n]*,2500\)/);
  const pollLimits=portfolio.slice(portfolio.indexOf('async pollLimits()'),portfolio.indexOf('async monitor()'));
  assert.match(pollLimits,/for\(const \[symbol,s\] of this\.sessions\(\)\)if\(s\.api&&s\.pendingLimit\)/);

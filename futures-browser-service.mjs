@@ -1,6 +1,6 @@
 // Browser-based BTCUSDT connection; credentials exist only in server memory.
 // Futures thật auto-trade is an opt-in isolated executor; production order placement remains gated.
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,mkdirSync,renameSync,appendFileSync,statSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {FuturesTransport} from './futures-transport.mjs';
@@ -14,7 +14,7 @@ import {projectCompactSLTP} from './futures-compact-pnl.mjs';
 import {validateManagedExit,manualExitControls} from './futures-manual-exit.mjs';
 import {LiveStatsLedger} from './binance-live-stats.mjs';
 import {syncOCCLiveHistory} from './futures-live-history.mjs';
-import {installLimitEntry} from './futures-limit-entry.mjs';
+import {installLimitEntry,readVerifiedLimit} from './futures-limit-entry.mjs';
 import {installProtectionRepair} from './futures-protection-repair.mjs';
 import {symbolExecutionFilters} from './futures-symbol-filters.mjs';
 
@@ -39,7 +39,7 @@ export class BrowserFutures{
   this.vault=credentialVault||new WindowsCredentialVault(resolve(this.dir,'futures-api.dpapi.json'));
   this.squarePublisher=null;
   this.lastAccountSync=null;
-  this.api=null;this.environment=null;this.account=null;this.filters=null;
+  this.api=null;this.environment=null;this.account=null;this.filters=null;this.connecting=false;
   this.armed=false;this.armEpoch=0;this.busy=false;this.halted=false;this.error=null;this.events=[];this.activeProtection=null;
   this.recoveryStatus='idle';this.lastRecoveryCheck=null;this.restoreTask=null;
   this.lastReversal=existsSync(this.reversalPath)?JSON.parse(readFileSync(this.reversalPath,'utf8')):null;
@@ -47,7 +47,7 @@ export class BrowserFutures{
   this.pendingLimit=null;this.observeExistingOnly=false;
   this.historySyncTask=null;this.lastHistorySync=0;this.lastIncomeSync=0;this.lastExchangeTradeSync=0;this.lastExchangeTradeAttempt=0;this.historyError=null;this.historyCount=0;this.lastEntryTiming=null;
   const unresolved=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
-  if(['LIMIT_PENDING','LIMIT_CANCEL_SENDING'].includes(unresolved?.phase))
+  if(['LIMIT_SENDING','LIMIT_PENDING','LIMIT_CANCEL_SENDING','LIMIT_PARTIAL_CLOSE_SENDING'].includes(unresolved?.phase))
    this.pendingLimit={...unresolved};
   // A previous cancel may have reached Binance. Never send a second DELETE
   // when the process restarts with an unknown cancellation acknowledgement.
@@ -306,7 +306,7 @@ export class BrowserFutures{
   return this.account;
  }
  async connect({apiKey,apiSecret,environment='production',remember=true}){
-  if(this.armed||this.busy||this.activeProtection||(this.pendingLimit&&this.api))
+  if(this.armed||this.busy||this.connecting||this.activeProtection||(this.pendingLimit&&this.api))
    throw Error('Tắt Auto và hủy LIMIT trước khi đổi API');
   if(environment!=='production')throw Error('Chỉ sử dụng Binance Futures thật');
   if(typeof apiKey!=='string'||typeof apiSecret!=='string'||apiKey.length<8||apiSecret.length<8)
@@ -317,13 +317,21 @@ export class BrowserFutures{
    const original=this.vault.exists()?this.vault.load():null;
    if(!original||original.apiKey!==apiKey||original.apiSecret!==apiSecret||remember===false)
     throw Error('LIMIT chờ cần đúng API Binance đã mã hóa trên Windows; không được đổi API khi chưa đối soát');
+   if(Object.hasOwn(this.pendingLimit,'accountKeyFingerprint')&&
+      this.pendingLimit.accountKeyFingerprint!==createHash('sha256').update(apiKey).digest('hex'))
+    throw Error('LIMIT thuộc API khác với khóa đã lưu; không đổi tài khoản khi còn lệnh chưa đối soát');
   }
   this.api?.close();this.api=null;this.account=null;this.environment='production';
-  const connection=this.transportFactory({apiKey,apiSecret,environment:'production',
-   productionConsent:'I_ACCEPT_LIVE_BTCUSDT',allowedSymbols:[this.symbol],
-   unifiedConsent:this.symbol==='BTCUSDT'?null:'OCC_UNIFIED_SYMBOL_EXECUTOR'});
-  this.api=connection;
-  try{await this.inspect();this.error=this.halted?this.error:null;
+  this.connecting=true;
+  try{
+   this.api=this.transportFactory({apiKey,apiSecret,environment:'production',
+    productionConsent:'I_ACCEPT_LIVE_BTCUSDT',allowedSymbols:[this.symbol],
+    unifiedConsent:this.symbol==='BTCUSDT'?null:'OCC_UNIFIED_SYMBOL_EXECUTOR'});
+   await this.inspect();
+   // A saved key alone does not prove ownership of a legacy peer's LIMIT.
+   // Bind its exact signed Order ID/client ID/side/price/quantity before polling.
+   if(this.pendingLimit)await readVerifiedLimit(this,this.pendingLimit);
+   this.error=this.halted?this.error:null;
    if(remember===true)this.vault.save({apiKey,apiSecret});
    else if(remember===false&&this.vault.exists())this.vault.delete();
    this.log('CONNECTED','Đã xác minh Binance Futures thật; Auto mặc định OFF');
@@ -332,7 +340,8 @@ export class BrowserFutures{
    // clear its stale restart checkpoint automatically. Never auto-arm.
    await this.reconcileClosedAfterReconnect();
   }
-  catch(e){this.api.close();this.api=null;this.account=null;this.error=e.message;throw e;}
+  catch(e){this.api?.close();this.api=null;this.account=null;this.error=e.message;throw e;}
+  finally{this.connecting=false;}
   return this.snapshot();
  }
  async restoreSavedConnection(){
@@ -440,13 +449,14 @@ export class BrowserFutures{
  // Explicit one-click recovery. May reconnect a saved DPAPI key, but may never
  // bypass an open position/order, change Binance orders or auto-enable trades.
  async checkBinanceAndReconcile(){
-  if(this.armed)throw Error('Nhấn OFF trước khi đối soát vị thế BTCUSDT');
+  if(this.busy||this.connecting)throw Error('Đang kết nối hoặc xử lý lệnh; chưa thể đối soát');
+  if(this.armed)throw Error('Nhấn OFF trước khi đối soát vị thế '+this.symbol);
   if(!this.api||!this.account)await this.restoreSavedConnection();
   if(!this.api||!this.account)throw Error(this.error||'Không kết nối được Binance API; nhập lại API Key hoặc thử lại');
   this.recoveryStatus='checking';this.lastRecoveryCheck=Date.now();
   try{
    if(this.pendingLimit){
-    await this.monitorPendingLimit({cancelNow:true});
+    await this.cancelOpenLimit();
     if(!this.activeProtection)await this.reconcileFlat();
     else throw Error('LIMIT đã khớp và có STOP/TP; kiểm tra vị thế Binance trước khi bật lại AUTO');
    }else if(this.halted&&this.previousProtection?.phase==='PROTECTED')
@@ -638,46 +648,107 @@ export class BrowserFutures{
   if(this.pendingLimit)throw Error('Còn LIMIT Binance đang chờ; hủy trước khi ngắt API');
   this.disarm();this.api?.close();this.api=null;this.account=null;this.recoveryStatus='idle';
  }
- // On failed exchange-side STOP, reduce-only MARKET can close a confirmed unprotected BTC position.
+ // On failed exchange-side STOP, reduce-only MARKET can close this symbol's verified unprotected position.
  // Never retry an ambiguous order and never submit opposite-opening quantity.
  async emergencyCloseIfUnprotected(){
   if(!this.api||this.environment!=='production')return;
-  const risk=await this.api.get('/fapi/v3/positionRisk',{symbol:this.symbol});
-  if(!Array.isArray(risk))throw Error('Cannot verify position');
-  const row=risk.find(x=>x.symbol===this.symbol&&x.positionSide==='BOTH');
-  const amt=row?Number(row.positionAmt):0;
-  if(!Number.isFinite(amt))throw Error('Unknown BTC position amount');
-  if(amt===0){this.log('EMERGENCY_FLAT','Vị thế BTCUSDT đã đóng');return;}
-  const intent=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
-  if(!intent?.clientId)throw Error('Missing recorded entry client ID');
-  const ownEntry=await this.api.get('/fapi/v1/order',{symbol:this.symbol,origClientOrderId:intent.clientId});
-  if(ownEntry?.symbol!==this.symbol||ownEntry.clientOrderId!==intent.clientId||
-     !['FILLED','PARTIALLY_FILLED'].includes(ownEntry.status)||
-     ownEntry.side!==(amt>0?'BUY':'SELL')||!(Number(ownEntry.executedQty)>0)||
-     Math.abs(amt)>Number(ownEntry.executedQty)+1e-9)
-   throw Error('Cannot prove this BTC position belongs to OCC entry; manual review required');
-
-  const orders=await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol});
-  if(!Array.isArray(orders))throw Error('Cannot verify exchange stop');
-  if(orders.some(o=>(
-   o.clientAlgoId===(this.activeProtection?.stop?.clientId||
-     this.previousProtection?.stop?.clientId||intent.clientId+'-SL')||
-   o.clientAlgoId===intent.clientId+'-SL')&&
-    ['NEW','ACCEPTED','PENDING_NEW'].includes(o.algoStatus))){
-   this.log('STOP_STILL_ACTIVE','Đã xác minh SL đang có trên sàn; không đóng cưỡng bức');return;
-  }
-  const qty=floorStep(Math.abs(amt),this.filters.stepSize);
-  if(qty<this.filters.minQty)throw Error('BTC remaining below exchange minQty; manual action required');
-  const closeId=(this.symbol==='BTCUSDT'?'OCCBTC-':'OCCM-')+randomBytes(7).toString('hex');
-  this.saveIntent({...intent,phase:'EMERGENCY_CLOSE_SENDING',closeId,qty,at:Date.now()});
-  const result=await this.api.post('/fapi/v1/order',{symbol:this.symbol,positionSide:'BOTH',
-   side:amt>0?'SELL':'BUY',type:'MARKET',reduceOnly:'true',quantity:String(qty),
-   newClientOrderId:closeId,newOrderRespType:'RESULT'});
-  if(!result?.orderId)throw Error('Emergency close response unknown');
-  const resultRows=await this.api.get('/fapi/v3/positionRisk',{symbol:this.symbol});
-  if(!Array.isArray(resultRows)||Number(resultRows.find(x=>x.symbol===this.symbol&&x.positionSide==='BOTH')?.positionAmt??0)!==0)
-   throw Error('Emergency close not verified FLAT');
-  this.log('EMERGENCY_CLOSED','Đã xác minh giảm vị thế BTCUSDT về 0');
+  if(this.emergencyCloseTask)return this.emergencyCloseTask;
+  const task=(async()=>{
+   const symbol=this.symbol,api=this.api;
+   const readIntent=()=>existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
+   const intent=readIntent();
+   const pendingPhases=['LIMIT_SENDING','LIMIT_PENDING','LIMIT_CANCEL_SENDING','LIMIT_PARTIAL_CLOSE_SENDING'];
+   const assertNoPendingEntry=()=>{
+    if(this.pendingLimit||this.limitCancelUncertain||pendingPhases.includes(readIntent()?.phase))
+     throw Error('LIMIT '+symbol+' chưa đối soát; phải xác nhận lệnh không còn khớp trước khi xác nhận FLAT hoặc đóng khẩn cấp');
+   };
+   assertNoPendingEntry();
+   if(intent?.closeId||['EMERGENCY_CLOSE_SENDING','EMERGENCY_CLOSED'].includes(intent?.phase))
+    throw Error('Emergency close '+symbol+' đã được gửi; phải đối soát, không gửi MARKET lần hai');
+   if(!intent?.clientId)throw Error('Missing recorded '+symbol+' entry client ID');
+   const amount=row=>{
+    const raw=row?.positionAmt;
+    if(row?.symbol!==symbol||row.positionSide!=='BOTH'||
+       !['string','number'].includes(typeof raw)||String(raw).trim()===''||!Number.isFinite(Number(raw)))
+     throw Error('Cannot verify '+symbol+' One-way position amount');
+    return Number(raw);
+   };
+   const readPosition=async()=>{
+    const rows=await api.get('/fapi/v3/positionRisk',{symbol});
+    if(!Array.isArray(rows)||rows.length>1||rows.some(row=>row?.symbol!==symbol||row.positionSide!=='BOTH'))
+     throw Error('Cannot verify scoped '+symbol+' One-way position');
+    if(rows.length===1)return amount(rows[0]);
+    // V3 may omit flat symbols, but absence alone is not a flat proof after
+    // a failed entry/protection operation. Require an independent signed row.
+    const account=await api.get('/fapi/v2/account');
+    const matches=Array.isArray(account?.positions)?account.positions.filter(row=>row?.symbol===symbol):[];
+    if(matches.length!==1||amount(matches[0])!==0)
+     throw Error('Empty V3 response does not confirm '+symbol+' FLAT against the signed account');
+    return 0;
+   };
+   const assertNoOpenEntries=async()=>{
+    const rows=await api.get('/fapi/v1/openOrders',{symbol});
+    if(!Array.isArray(rows)||rows.some(row=>row?.symbol!==symbol)||rows.length)
+     throw Error('Cannot confirm '+symbol+' has no working entry orders; reconcile before emergency close');
+   };
+   const amt=await readPosition();
+   const ownEntry=await api.get('/fapi/v1/order',{symbol,origClientOrderId:intent.clientId});
+   if(ownEntry?.symbol!==symbol||ownEntry.clientOrderId!==intent.clientId||ownEntry.positionSide!=='BOTH'||
+      (intent.orderId!=null&&String(ownEntry.orderId)!==String(intent.orderId))||
+      !['BUY','SELL'].includes(ownEntry.side)||!Number.isFinite(Number(ownEntry.executedQty))||Number(ownEntry.executedQty)<0)
+    throw Error('Cannot prove '+symbol+' belongs to the recorded OCC entry; manual review required');
+   if(!['FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH'].includes(ownEntry.status))
+    throw Error('OCC entry '+symbol+' chưa kết thúc; không đóng khẩn cấp khi lệnh vẫn có thể khớp thêm');
+   await assertNoOpenEntries();
+   assertNoPendingEntry();
+   if(amt===0){
+    if(await readPosition()!==0)throw Error(symbol+' position changed during FLAT verification');
+    this.log('EMERGENCY_FLAT','Binance xác nhận '+symbol+' hiện không có vị thế; vẫn giữ khóa để đối soát');
+    return;
+   }
+   if(ownEntry.side!==(amt>0?'BUY':'SELL')||!(Number(ownEntry.executedQty)>0)||
+      Math.abs(amt)>Number(ownEntry.executedQty)+1e-9)
+    throw Error('Cannot prove this '+symbol+' position belongs to OCC entry; manual review required');
+   const orders=await api.get('/fapi/v1/openAlgoOrders',{symbol});
+   if(!Array.isArray(orders)||orders.some(order=>order?.symbol!==symbol))
+    throw Error('Cannot verify exchange stop for '+symbol);
+   const managed=[this.activeProtection,this.previousProtection].find(p=>
+    p?.entry?.symbol===symbol&&p.entry.clientPrefix===intent.clientId);
+   const stopIds=new Set([intent.clientId+'-SL',managed?.stop?.clientId].filter(Boolean));
+   const stop=orders.find(order=>stopIds.has(order.clientAlgoId)&&
+    ['NEW','ACCEPTED','PENDING_NEW'].includes(order.algoStatus)&&
+    (order.orderType||order.type)==='STOP_MARKET'&&order.positionSide==='BOTH'&&
+    order.side===(amt>0?'SELL':'BUY')&&(order.closePosition===true||order.closePosition==='true')&&
+    Number.isFinite(Number(order.triggerPrice))&&Number(order.triggerPrice)>0);
+   if(stop){
+    if(managed?.stop?.clientId===stop.clientAlgoId&&managed.stop.id!=null&&String(managed.stop.id)!==String(stop.algoId))
+     throw Error('Active '+symbol+' STOP differs from the recorded Algo ID; manual review required');
+    this.log('STOP_STILL_ACTIVE','Đã xác minh SL '+symbol+' đang có trên sàn; không đóng cưỡng bức');return;
+   }
+   const step=Number(this.filters?.stepSize),minQty=Number(this.filters?.minQty);
+   if(!(step>0)||!(minQty>0))throw Error('Missing '+symbol+' exchange quantity filters');
+   const qty=floorStep(Math.abs(amt),step);
+   if(qty<minQty||Math.abs(qty-Math.abs(amt))>Math.max(1e-9,Math.abs(amt)*1e-9))
+    throw Error(symbol+' remaining quantity cannot be fully reduced on its exchange step; manual action required');
+   if(await readPosition()!==amt)throw Error(symbol+' position changed before emergency close');
+   assertNoPendingEntry();
+   const latest=readIntent();
+   if(latest?.clientId!==intent.clientId||latest?.closeId)
+    throw Error('Emergency close '+symbol+' intent changed; reconcile before sending');
+   const closeId=(symbol==='BTCUSDT'?'OCCBTC-':'OCCM-')+randomBytes(7).toString('hex');
+   this.saveIntent({...intent,phase:'EMERGENCY_CLOSE_SENDING',closeId,qty,at:Date.now()});
+   const result=await api.post('/fapi/v1/order',{symbol,positionSide:'BOTH',
+    side:amt>0?'SELL':'BUY',type:'MARKET',reduceOnly:'true',quantity:String(qty),
+    newClientOrderId:closeId,newOrderRespType:'RESULT'});
+   if(!result?.orderId)throw Error('Emergency close response unknown');
+   if(await readPosition()!==0||await readPosition()!==0)
+    throw Error('Emergency close '+symbol+' not verified FLAT');
+   await assertNoOpenEntries();
+   this.saveIntent({...intent,phase:'EMERGENCY_CLOSED',closeId,closeOrderId:String(result.orderId),qty,at:Date.now()});
+   this.log('EMERGENCY_CLOSED','Đã xác minh giảm vị thế '+symbol+' về 0; vẫn giữ khóa để đối soát');
+  })();
+  this.emergencyCloseTask=task;
+  try{return await task;}finally{if(this.emergencyCloseTask===task)this.emergencyCloseTask=null;}
  }
  // Explicit operator-only exit. Never open an opposite position or retry
  // a MARKET close whose Binance outcome is unknown. Position/Algo readbacks
@@ -1059,9 +1130,19 @@ this.notifySquareProtected(result);
   // Keep the switch ON but fail closed until manual OFF + reconciliation.
   this.halted=true;this.error=e.message;
   this.log('HALTED','Auto vẫn ON nhưng khóa giao dịch để kiểm tra Binance: '+e.message);
-  try{await this.emergencyCloseIfUnprotected();}
-  catch(recovery){this.log('CRITICAL','Không thể xác nhận đóng vị thế thiếu SL: '+recovery.message);}
-  this.error+=' — Kiểm tra BTCUSDT và SL/TP trực tiếp trên Binance.';
+  if(this.pendingLimit){
+   // A resting LIMIT can fill after a flat position snapshot. Reconcile its
+   // exact identity first; never stop watching it merely because Entry is halted.
+   this.armed=false;this.armEpoch++;
+   this.log('LIMIT_RECOVERY','Đã khóa Entry mới; đối soát LIMIT '+this.symbol+' để hủy phần chờ hoặc bảo vệ phần đã khớp',
+    {orderId:this.pendingLimit.orderId,clientId:this.pendingLimit.clientId,reason:e.message});
+   try{await this.monitorPendingLimit({cancelNow:true});}
+   catch(recovery){this.log('CRITICAL','LIMIT còn cần đối soát; tiếp tục kiểm tra trạng thái, không gửi Entry trùng: '+recovery.message);}
+  }else{
+   try{await this.emergencyCloseIfUnprotected();}
+   catch(recovery){this.log('CRITICAL','Không thể xác nhận đóng vị thế thiếu SL: '+recovery.message);}
+  }
+  this.error+=' — Kiểm tra '+this.symbol+' và SL/TP trực tiếp trên Binance.';
  }
   }finally{this.limitSubmissionStarted=false;this.busy=false;}
  } 

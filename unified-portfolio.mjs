@@ -12,7 +12,13 @@ import {validateLiveConfig} from './futures-sizing.mjs';
 const MARKET='https://fapi.binance.com';
 export const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
 const MAX_ADDITIONAL_SYMBOLS=12;
-const inertVault=()=>({exists:()=>false,load:()=>null,save:()=>{},delete:()=>{}});
+// Every symbol uses the same encrypted Binance credentials. Peers may read
+// that vault to verify a restart binding, but never replace or delete it.
+const sharedReadOnlyVault=btc=>({
+ exists:()=>Boolean(btc.vault?.exists()),
+ load:()=>btc.vault?.load()??null,
+ save:()=>{},delete:()=>{}
+});
 export class UnifiedPortfolio{
  constructor({dataDir,btc,clock=Date.now,monotonicClock=()=>performance.now(),publicGet=null,feedFactory=callbacks=>new BinanceFeed(callbacks)}){
   if(!btc||!btc.symbol||btc.symbol!=='BTCUSDT')throw Error('Canonical BTC executor required');
@@ -58,7 +64,7 @@ export class UnifiedPortfolio{
  }
  createPeer(symbol){
   const peer=new BrowserFutures({
-   dataDir:this.dir,symbol,credentialVault:inertVault(),
+   dataDir:this.dir,symbol,credentialVault:sharedReadOnlyVault(this.btc),
    managedOtherSymbols:()=>this.approvedOthers(symbol)
   });
   this.peers.set(symbol,peer);
@@ -223,8 +229,14 @@ export class UnifiedPortfolio{
   const source=this.btc.api;
   if(!source?.key||!source?.secret)throw Error('Kết nối API Futures trên BTC trước');
   for(const peer of this.peers.values()){
+   if(peer.connecting)throw Error(peer.symbol+' đang xác minh kết nối API');
    if(peer.api&&peer.api.key===source.key&&peer.api.secret===source.secret)continue;
-   if(peer.armed||peer.busy||peer.pendingLimit)throw Error(peer.symbol+' chưa thể đổi kết nối API');
+   // A disconnected restarted LIMIT must be able to reconnect for signed
+   // reconciliation. BrowserFutures.connect verifies the saved credentials
+   // and exact pending order before it releases that connection. An existing
+   // pending session may never switch to another API key.
+   if(peer.armed||peer.busy||(peer.pendingLimit&&peer.api))
+    throw Error(peer.symbol+' chưa thể đổi kết nối API');
    await peer.connect({apiKey:source.key,apiSecret:source.secret,
     environment:'production',remember:null});
   }

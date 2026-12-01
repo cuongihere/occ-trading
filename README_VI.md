@@ -1,5 +1,17 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Sửa LIMIT đã khớp nhưng chưa được bảo vệ và kiểm tra đảo chiều (01/12/2026)
+
+- Sửa lỗi `HALTED` dừng luôn việc theo dõi LIMIT đã được Binance nhận. Khóa giao dịch nay chặn Entry mới nhưng vẫn đối soát lệnh cũ: hủy phần còn chờ khi AUTO OFF/khóa, hoặc xác minh full fill rồi đặt STOP trước TP1/2/3.
+- Nếu mất ACK Entry, chỉ tra lại đúng client ID đã ghi để tìm Order ID; không gửi Entry thứ hai. Các bước hủy LIMIT, đóng phần khớp một phần và đặt SL/TP có checkpoint trước khi gửi; kết quả chưa rõ không được gửi lại mù, kể cả sau restart.
+- Sửa lỗi phase cũ trong checkpoint ghi đè phase hủy/đóng mới. LIMIT khớp một phần đã gửi MARKET reduceOnly chỉ được đọc lại đúng exit ID; không mở thêm lệnh hoặc gửi lần đóng thứ hai.
+- Mã ngoài BTC có thể kết nối lại bằng kho khóa chung để đối soát sau restart. Phải kiểm chứng đúng signed Order ID, client ID, mã, chiều, giá và khối lượng; LIMIT mới còn gắn fingerprint khóa API. Peer không ghi/xóa kho khóa chung. AUTO không tự bật lại.
+- Không báo vị thế đã đóng khi LIMIT còn khả năng khớp. Emergency close kiểm tra đúng mã, sở hữu Entry, trạng thái lệnh và STOP thực; thông báo XAU không còn ghi nhầm BTC. STOP hợp lệ đang hoạt động được giữ nguyên.
+- Kiểm thử đảo chiều XAU bắt đầu từ vị thế đã có SL/TP: đóng reduceOnly → xác nhận FLAT → dọn đúng Algo OCC → MARKET chiều ngược → xác minh STOP rồi TP. Entry bình thường dùng LIMIT không làm đổi chế độ MARKET của bước đảo chiều.
+- Các kiểm thử dùng service, transport ký request và coordinator thật với HTTP giả lập, gồm snapshot cập nhật chậm, mất ACK, restart, SL/TP lỗi và đảo chiều. Chưa kiểm chứng đặt lệnh trên tài khoản Production.
+
+**Với vị thế đang mở mà SL/TP chưa xác minh:** kiểm tra và bảo vệ trực tiếp trên Binance trước khi cập nhật. Giữ nguyên thư mục `data/`. Sau khi mở bản mới, để AUTO OFF và dùng **Đối soát**; chỉ tiếp tục AUTO khi app xác minh đúng vị thế cùng các lệnh bảo vệ. Lệnh SL/TP bạn đặt thủ công không bị app tự xóa để ép khôi phục.
+
 ## Pine TradingView: giảm tải phần vẽ lịch sử (01/12/2026)
 
 Bản Pine hoàn chỉnh và hướng dẫn: [pine/OCC_R5_1_Visual_Optimized.pine](pine/OCC_R5_1_Visual_Optimized.pine) · [Cách dùng và phạm vi xác minh](pine/README.md). Bỏ cập nhật lặp lại toàn bộ hình vẽ lịch sử trên mỗi nến; giữ nguyên phần tính tín hiệu và đặt lệnh của source Pine gửi kèm. Cần dán mã vào Pine Editor có quyền chỉnh sửa; cập nhật app không tự thay mã trên TradingView. Chưa kiểm chứng runtime trong TradingView.

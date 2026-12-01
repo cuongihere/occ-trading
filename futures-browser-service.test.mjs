@@ -1249,7 +1249,7 @@ test('PC restarted while LIMIT cancellation outcome was unknown must never send 
  await one.arm('CHAP NHAN BTC FUTURES',77000);
  await one.signal({id:'S-LIMIT',side:'LONG',barTime:900000,crossPrice:77000},true);
  assert.ok(one.pendingLimit);
- one.saveIntent({phase:'LIMIT_CANCEL_SENDING',...one.pendingLimit});
+ one.saveIntent({...one.pendingLimit,phase:'LIMIT_CANCEL_SENDING'});
  const restarted=new BrowserFutures({dataDir:dir,transportFactory:()=>fx.api,
   credentialVault:makeVault(dir)});
  assert.equal(restarted.armed,false);

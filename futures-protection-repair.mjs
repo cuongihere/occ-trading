@@ -17,7 +17,7 @@ const sideToBinance=side=>side==='LONG'?'BUY':'SELL';
 export function installProtectionRepair(BrowserFutures){
  BrowserFutures.prototype.inspectProtectionRepair=async function({internalLock=false}={}){
   if(!this.api||this.environment!=='production')throw Error('Kết nối Binance Futures thật trước khi khôi phục SL/TP');
-  if(this.busy&&!internalLock)throw Error('OCC đang xử lý giao dịch; không thể kiểm tra khôi phục');
+  if(this.connecting||(this.busy&&!internalLock))throw Error('OCC đang kết nối/xử lý giao dịch; không thể kiểm tra khôi phục');
   // A legacy HALTED checkpoint can retain pendingLimit after the LIMIT was
   // fully filled. Only signed readbacks may establish that status. Repair
   // remains operator-confirmed and refuses partial, new, or unknown orders.
@@ -126,7 +126,7 @@ export function installProtectionRepair(BrowserFutures){
  }={}){
   if(confirmation!=='KHOI PHUC SL TP '+this.symbol)
    throw Error('Chưa xác nhận đặt SL/TP bằng tiền thật');
-  if(this.busy)throw Error('OCC đang gửi/đối soát một lệnh khác');
+  if(this.busy||this.connecting)throw Error('OCC đang kết nối/gửi/đối soát một lệnh khác');
   this.busy=true;
   this.armed=false; // Never continue Auto while recovering an unprotected entry.
   this.recoveryStatus='checking';
