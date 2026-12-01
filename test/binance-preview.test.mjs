@@ -167,7 +167,7 @@ test('reconnect recovery keeps manual check clickable with DPAPI key even after 
  assert.match(server,/await browserFutures\.checkBinanceAndReconcile\(\)/);
  assert.match(svc,/async reconcileClosedAfterReconnect\(\)/);
  assert.match(svc,/async checkBinanceAndReconcile\(\)/);
- assert.match(svc,/await this\.reconcileFlat\(\)/);
+ assert.match(svc,/await this\.reconcileFlat\(\{internalLock:true\}\)/);
  const js=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
 });
@@ -200,7 +200,7 @@ test('App safely clears only OCC checkpoint orphaned SL TP after FLAT and persis
  assert.match(html,/request\('history-refresh'\)/);
  assert.match(server,/control\/live\/history-refresh/);
  assert.match(server,/const liveHistoryRefresh=setInterval/);
- assert.match(svc,/async reconcileVerifiedClosedPosition\(\)/);
+ assert.match(svc,/async reconcileVerifiedClosedPosition\(\{internalLock=false\}=\{\}\)/);
  assert.match(svc,/STALE_ALGO_CANCEL_SENDING/);
  assert.match(svc,/algo\.clientAlgoId!==old\.clientId/);
  assert.match(svc,/positionBTC!==0/);

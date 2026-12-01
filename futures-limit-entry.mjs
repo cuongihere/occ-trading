@@ -38,6 +38,69 @@ export async function readVerifiedLimit(s,p){
  }
  return o;
 }
+// A terminal entry's executedQty is historical, not its remaining position.
+// The operator may have closed it on Binance while OCC was halted/offline.
+// Only explicit reconciliation may clear that stale pending record; ordinary
+// polling must retain it when the fill is merely ahead of position snapshots.
+async function reconcileAlreadyClosedLimit(s,p,original){
+ const api=s.api,symbol=s.symbol,qty=Number(original.executedQty);
+ const assertCheckpoint=()=>{
+  const intent=existsSync(s.intentPath)?JSON.parse(readFileSync(s.intentPath,'utf8')):null;
+  const protection=existsSync(s.protectionPath)?new ProtectionCheckpoint(s.protectionPath).load():null;
+  if(s.armed||!s.busy||s.connecting||s.api!==api||s.pendingLimit!==p||s.activeProtection)
+   throw Error('Trạng thái '+symbol+' đã thay đổi; tắt AUTO rồi đối soát lại');
+  if(!['LIMIT_SENDING','LIMIT_PENDING','LIMIT_CANCEL_SENDING'].includes(intent?.phase)||
+     intent.clientId!==p.clientId||String(intent.orderId)!==String(p.orderId))
+   throw Error('Checkpoint LIMIT '+symbol+' chưa rõ kết quả; giữ khóa để đối soát');
+  if(protection?.inFlight||['SL_SENDING','TP_SENDING'].includes(protection?.phase))
+   throw Error('SL/TP '+symbol+' đã gửi nhưng chưa rõ kết quả; không xóa checkpoint');
+ };
+ const requireZero=row=>{
+  const value=row?.positionAmt;
+  if(row?.symbol!==symbol||row.positionSide!=='BOTH'||
+     !['string','number'].includes(typeof value)||String(value).trim()===''||
+     !Number.isFinite(Number(value))||Number(value)!==0)
+   throw Error('Chưa xác minh vị thế '+symbol+' đã về 0 từ Binance; giữ LIMIT cũ');
+ };
+ assertCheckpoint();
+ // Two sequential, independent signed snapshots. Even an explicit zero V3
+ // row must agree with account.positions; neither missing data nor a stale
+ // overview may authorize discarding an accepted order's durable identity.
+ for(let i=0;i<2;i++){
+  const order=await readVerifiedLimit(s,p);
+  if(!completed.has(order.status)||order.status!==original.status||
+     !near(order.executedQty,qty)||!(qty>0)||
+     (order.status==='FILLED'&&!near(qty,p.qty)))
+   throw Error('Trạng thái/khối lượng LIMIT '+symbol+' thay đổi khi đối soát');
+  const [risk,account,mode,orders,algos]=await Promise.all([
+   api.get('/fapi/v3/positionRisk',{symbol}),api.get('/fapi/v2/account'),
+   api.get('/fapi/v1/positionSide/dual'),api.get('/fapi/v1/openOrders',{symbol}),
+   api.get('/fapi/v1/openAlgoOrders',{symbol})
+  ]);
+  if(mode?.dualSidePosition!==false||!Array.isArray(risk)||risk.length>1)
+   throw Error('Không xác minh được vị thế One-way '+symbol+' trên Binance');
+  if(risk.length)requireZero(risk[0]);
+  const matching=Array.isArray(account?.positions)?account.positions.filter(row=>row?.symbol===symbol):[];
+  if(matching.length!==1)
+   throw Error('Tài khoản Binance thiếu vị thế '+symbol+' để xác minh đã về 0');
+  requireZero(matching[0]);
+  if(!Array.isArray(orders)||orders.length)
+   throw Error(symbol+' còn lệnh thường hoặc chưa đọc được danh sách; kiểm tra Binance rồi Đối soát lại');
+  if(!Array.isArray(algos)||algos.length)
+   throw Error(symbol+' còn SL/TP/lệnh điều kiện hoặc chưa đọc được danh sách; kiểm tra lệnh còn treo trên Binance rồi Đối soát lại');
+  assertCheckpoint();
+ }
+ s.saveIntent({phase:'CLEARED',symbol,orderId:p.orderId,clientId:p.clientId,
+  filledQty:qty,reason:'LIMIT_ALREADY_CLOSED',at:Date.now()});
+ s.pendingLimit=null;s.limitCancelUncertain=false;
+ // Record the verified entry only. The external exit price, cause and P&L
+ // must come from real exchange fills, never from this FLAT observation.
+ try{s.registerRealOrder({orderId:p.orderId,groupId:p.clientId,
+  clientId:p.clientId,role:'ENTRY',side:p.side==='LONG'?'BUY':'SELL'});}
+ catch(e){s.log('HISTORY_FAILED','Đã đối soát LIMIT; chưa ghi lịch sử Entry: '+e.message);}
+ s.log('LIMIT_ALREADY_CLOSED','Binance xác nhận LIMIT '+symbol+' đã khớp nhưng vị thế đã đóng, không còn lệnh chờ; AUTO vẫn OFF',
+  {orderId:p.orderId,clientId:p.clientId,status:original.status,executedQty:qty});
+}
 export function installLimitEntry(BrowserFutures){
  BrowserFutures.prototype.submitLimit=async function(signal,account,marketPrice,dispatchGuard=null){
   this.limitSubmissionStarted=false;
@@ -108,7 +171,7 @@ export function installLimitEntry(BrowserFutures){
   if(completed.has(o.status))await this.finalizeLimit(o);
   return this.snapshot();
  };
- BrowserFutures.prototype.finalizeLimit=async function(raw){
+ BrowserFutures.prototype.finalizeLimit=async function(raw,{allowClosedPosition=false}={}){
   const p=this.pendingLimit;
   if(!p)throw Error('Thiếu checkpoint LIMIT để xác minh');
   const o=checkOrder(raw,p),qty=Number(o.executedQty);
@@ -139,6 +202,8 @@ export function installLimitEntry(BrowserFutures){
   }
   this.log('LIMIT_RESULT','Binance xác nhận trạng thái kết thúc LIMIT '+o.status,{orderId:p.orderId,clientId:p.clientId,status:o.status,executedQty:qty,price:p.price,orderType:'LIMIT'});
   const snap=await this.inspect();
+  if(allowClosedPosition&&qty>0&&snap.positionBTC===0)
+   return await reconcileAlreadyClosedLimit(this,p,o);
   if(snap.openOrders||snap.openAlgos||snap.hasOtherPositions)
    throw Error('Binance còn lệnh khác sau khi LIMIT kết thúc');
   if(qty===0){
@@ -206,14 +271,14 @@ export function installLimitEntry(BrowserFutures){
   this.saveIntent({phase:'CLEARED',at:Date.now()});
   this.log('LIMIT_PARTIAL_CLOSED','LIMIT '+this.symbol+' khớp '+qty+'; đã chốt reduceOnly, chờ tín hiệu mới');
  };
- BrowserFutures.prototype.monitorPendingLimit=async function({cancelNow=false}={}){
+ BrowserFutures.prototype.monitorPendingLimit=async function({cancelNow=false,allowClosedPosition=false}={}){
   if(this.connecting)throw Error('Đang xác minh kết nối và Order ID; chưa được đối soát LIMIT');
   if(!this.pendingLimit||!this.api)return;
   const p=this.pendingLimit;
   let mutated=false;
   try{
    let o=await readVerifiedLimit(this,p);
-   if(completed.has(o.status))return await this.finalizeLimit(o);
+   if(completed.has(o.status))return await this.finalizeLimit(o,{allowClosedPosition});
    if(!live.has(o.status))throw Error('Binance LIMIT trạng thái không rõ '+o.status);
    if(this.limitCancelUncertain)
     throw Error('Lần hủy LIMIT trước không rõ kết quả; không gửi hủy lần hai. Kiểm tra và hủy thủ công trên Binance trước khi đối soát.');
@@ -229,7 +294,7 @@ export function installLimitEntry(BrowserFutures){
     symbol:this.symbol,orderId:p.orderId,origClientOrderId:p.clientId});
    o=await readVerifiedLimit(this,p);
    if(!completed.has(o.status))throw Error('LIMIT chưa dừng sau cancel');
-   await this.finalizeLimit(o);
+   await this.finalizeLimit(o,{allowClosedPosition});
   }catch(e){
    this.halted=true;this.armed=false;this.error='LIMIT chưa đối soát: '+e.message;
    this.log('LIMIT_HALTED',this.error+(mutated?' · Không thử gửi hủy lệnh lần hai':''));

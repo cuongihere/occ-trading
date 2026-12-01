@@ -1,5 +1,14 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Đối soát LIMIT đã đóng bởi SL hoặc thao tác ngoài app (01/12/2026)
+
+- Sửa trường hợp LIMIT cũ đã khớp nhưng vị thế được đóng trên Binance trước khi app hoàn tất quản lý: nút **Đối soát** không còn luôn báo khối lượng vị thế khác lượng LIMIT đã khớp.
+- Khi người dùng đối soát với AUTO OFF, app đọc lại đúng Order ID/client ID LIMIT đã kết thúc, rồi kiểm chứng hai lần liên tiếp rằng vị thế của mã đó bằng 0 trong cả dữ liệu vị thế và tài khoản, không còn lệnh thường hay lệnh điều kiện. Chỉ sau xác minh mới gỡ trạng thái LIMIT treo và khóa cũ; AUTO vẫn OFF.
+- Nhánh này chỉ đọc Binance, không gửi Entry, đóng MARKET hay tạo/hủy SL/TP. Nếu còn lệnh điều kiện, dữ liệu chưa khớp hoặc có yêu cầu SL/TP/đóng lệnh chưa rõ kết quả, app giữ khóa và báo lý do. Không xóa lệnh thủ công để ép đối soát. Background polling vẫn giữ LIMIT khi dữ liệu vị thế cập nhật chậm.
+- Toàn bộ thao tác Đối soát giữ chung một khóa xử lý, tránh bấm trùng, bật AUTO hoặc ngắt API giữa các bước. Giữ thư mục `data/` khi cập nhật, mở app mới, chọn đúng mã rồi nhấn **Đối soát**. Nếu Binance vẫn còn lệnh của vị thế đã đóng, kiểm tra và xử lý đúng lệnh đó trên sàn trước khi đối soát lại.
+
+Kiểm thử bằng API giả lập gồm SL ngoài app đã đóng vị thế, khôi phục sau restart, dữ liệu trống/mâu thuẫn, vị thế mới xuất hiện giữa lúc kiểm tra và thao tác đồng thời. Chưa kiểm chứng trên tài khoản Binance thật.
+
 ## Sửa LIMIT đã khớp nhưng chưa được bảo vệ và kiểm tra đảo chiều (01/12/2026)
 
 - Sửa lỗi `HALTED` dừng luôn việc theo dõi LIMIT đã được Binance nhận. Khóa giao dịch nay chặn Entry mới nhưng vẫn đối soát lệnh cũ: hủy phần còn chờ khi AUTO OFF/khóa, hoặc xác minh full fill rồi đặt STOP trước TP1/2/3.
