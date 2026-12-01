@@ -77,9 +77,16 @@ test('Live BTCUSDT quote occupies API panel space, not the top header',()=>{
 });
 
 test('Auto remains selected through Binance feed interruption and only OFF or exit disarms',()=>{
- const server=read('server.mjs'),html=read('BINANCE_UI_PREVIEW.html');
+ const server=read('server.mjs'),html=read('BINANCE_UI_PREVIEW.html'),portfolio=read('unified-portfolio.mjs');
  assert.doesNotMatch(server,/s\.state!=='live'&&browserFutures\.armed\)browserFutures\.disarm\(\)/);
- assert.match(server,/opts\.live&&feed\.healthy\(\)&&browserFutures\.armed/);
+ const candleHandler=server.slice(server.indexOf('onCandle(bar,opts)'),server.indexOf('onStatus('));
+ assert.match(candleHandler,/if\(signal&&opts\.live\)/);
+ assert.match(candleHandler,/const generation=feed\.generation/);
+ assert.match(candleHandler,/portfolio\.handleSignal\('BTCUSDT',signal,\(\)=>feed\.generation===generation&&feed\.healthy\(\),/);
+ const dispatch=portfolio.slice(portfolio.indexOf('async handleSignal('),portfolio.indexOf('runMaintenance('));
+ assert.match(dispatch,/!armedAtDetection\|\|!s\.armed\?'AUTO OFF'/);
+ assert.match(dispatch,/!isHealthy\(\)\?'Feed không khỏe'/);
+ assert.doesNotMatch(dispatch,/\.disarm\(/);
  assert.match(server,/marketHealthy:feed\.healthy\(\)/);
  assert.match(server,/\/control\/live\/off'\)\{/);
  assert.match(server,/browserFutures\.disarm\(\)/);
@@ -230,38 +237,50 @@ test('Operator BTCUSDT manual TP1 TP2 TP3 and close-all buttons require confirma
 
 test('Windows portable bundles the LIMIT executor imported by Futures service',()=>{
  const builder=read('BUILD_PORTABLE.ps1');
- const service=read('futures-browser-service.mjs');
+ const service=read('futures-browser-service.mjs'),portfolio=read('unified-portfolio.mjs');
  assert.match(builder,/'futures-limit-entry\.mjs'/);
  assert.match(service,/import \{installLimitEntry\} from '\.\/futures-limit-entry\.mjs'/);
- assert.match(read('server.mjs'),/browserFutures\.pollLimit\(\)/);
+ assert.match(read('server.mjs'),/setInterval\(\(\)=>portfolio\.pollLimits\(\)[^\n]*,2500\)/);
+ const pollLimits=portfolio.slice(portfolio.indexOf('async pollLimits()'),portfolio.indexOf('async monitor()'));
+ assert.match(pollLimits,/for\(const \[symbol,s\] of this\.sessions\(\)\)if\(s\.api&&s\.pendingLimit\)/);
+ assert.match(pollLimits,/await this\.runMaintenance\(symbol,'pollLimit'\)/);
+ const maintenance=portfolio.slice(portfolio.indexOf('runMaintenance(symbol,method)'),portfolio.indexOf('async pollLimits()'));
+ assert.match(maintenance,/this\.serial\(async\(\)=>\{const s=this\.get\(symbol\);if\(s\?\.api\)return s\[method\]\(\)/);
 });
 
-test('API, real Binance quote and minimized Auto config share a row without losing trading controls',()=>{
+test('Trade sidebar preserves separate API, live quote and scoped Auto settings controls',()=>{
  const html=read('BINANCE_UI_PREVIEW.html');
  const apiStart=html.indexOf('<div class="panel apiPanel">');
  const priceStart=html.indexOf('<div class="panel pricePanel"');
  const configStart=html.indexOf('<div class="panel configPanel">');
  const positionStart=html.indexOf('<section id="btcPositionSection" class="positionSection"');
  assert.ok(apiStart>=0&&priceStart>apiStart&&configStart>priceStart&&positionStart>configStart);
- const api=html.slice(apiStart,priceStart),price=html.slice(priceStart,configStart),config=html.slice(configStart,html.indexOf('<section class="symbolStrip"'));
+ const api=html.slice(apiStart,priceStart),price=html.slice(priceStart,configStart),config=html.slice(configStart,positionStart);
+ const settings=config.match(/<details\b[^>]*id="autoConfigDetails"[^>]*>[\s\S]*?<\/details>/)?.[0];
+ assert.ok(settings,'BTC settings must be inside their own details modal');
  assert.doesNotMatch(api,/id="btcMarketTicker"/);
  assert.match(price,/class="marketTicker stale" id="btcMarketTicker"/);
  assert.equal((html.match(/id="btcMarketTicker"/g)||[]).length,1);
  for(const id of ['credentialEditor','apiKey','apiSecret','rememberApi','apiConnect','apiDisconnect','apiForget','apiReconcile'])
   assert.match(api,new RegExp('id="'+id+'"'));
  for(const id of ['marginUSDT','leverage','side','sl','mode','tp1','tp2','tp3','q1','q2','q3','reverseToggle','reverseState','sizingAlert','save','applyLeverage','settingStatus'])
-  assert.match(config,new RegExp('id="'+id+'"'));
- assert.match(config,/<details id="autoConfigDetails" class="autoConfigDetails">/);
- assert.doesNotMatch(config,/<details id="autoConfigDetails"[^>]* open/);
- assert.match(config,/id="autoConfigSnapshot"/);
- assert.match(config,/class="configPrimary"/);
- assert.match(config,/class="configTargets"/);
- const tradeConfig=config.slice(0,config.indexOf('<div class="squareSettings"'));
+  assert.match(settings,new RegExp('id="'+id+'"'),'BTC setting is outside its modal: '+id);
+ assert.match(settings,/<details id="autoConfigDetails" class="autoConfigDetails">/);
+ assert.doesNotMatch(settings,/<details id="autoConfigDetails"[^>]* open/);
+ assert.match(settings,/id="autoConfigSnapshot"/);
+ assert.match(settings,/class="configPrimary"/);
+ assert.match(settings,/class="configTargets"/);
+ const tradeConfig=settings.slice(0,settings.indexOf('<div class="squareSettings"'));
  assert.equal((tradeConfig.match(/<label/g)||[]).length,16,'Trading controls remain unchanged; Square modes have separate labels');
- assert.match(config,/id="squareEnabled"/);
- assert.match(config,/id="squareSaveKey"/);
- for(const id of ['entryMode','limitBasis','limitOffsetPct','limitWaitSeconds','cancelLimit','limitInfo'])
-  assert.match(config,new RegExp('id="'+id+'"'));
+ assert.match(settings,/id="squareEnabled"/);
+ assert.match(settings,/id="squareSaveKey"/);
+ for(const id of ['entryMode','limitBasis','limitOffsetPct','limitWaitSeconds'])
+  assert.match(settings,new RegExp('id="'+id+'"'));
+ const position=html.slice(positionStart,html.indexOf('</section>',positionStart));
+ for(const id of ['cancelLimit','limitInfo']){
+  assert.match(position,new RegExp('id="'+id+'"'),'Pending LIMIT action belongs to active position: '+id);
+  assert.doesNotMatch(settings,new RegExp('id="'+id+'"'));
+ }
  assert.match(html,/\.configPanel \.configTargets\{display:grid;grid-template-columns:/);
  assert.match(html,/\.topgrid\{display:grid;grid-template-columns:minmax\(310px,1\.15fr\) minmax\(260px,\.9fr\) minmax\(350px,1fr\)/);
  assert.match(html,/\.pricePanel \.marketTicker\{flex:1 1 auto;margin:0/);
@@ -393,7 +412,12 @@ test('Windows resumed protected OCC accepts explicit MARKET reversal even with L
  assert.match(html,/s\.config\?\.reverseOnSignal/);
  assert.match(svc,/if\(existing&&this\.observeExistingOnly&&!this\.config\.reverseOnSignal\)/);
  assert.match(svc,/if\(!reverseCompleted&&this\.config\.entryMode==='LIMIT_PULLBACK'\)/);
- assert.match(svc,/const quotePrice=reverseCompleted\?preparedReversePrice:await liveQuote\(\)/);
+ assert.match(svc,/let quotePrice=reverseCompleted\?preparedReversePrice:null/);
+ const limit=svc.slice(svc.indexOf("if(!reverseCompleted&&this.config.entryMode==='LIMIT_PULLBACK')"),svc.indexOf('let plan;',svc.indexOf('async signal(')));
+ assert.match(limit,/const a=await this\.inspect\(\);\s*quotePrice=await liveQuote\(\);\s*await this\.submitLimit\(signal,a,quotePrice,guardFreshEntry\)/);
+ const entry=svc.slice(svc.indexOf('let plan;',svc.indexOf('async signal(')),svc.indexOf('if(reverseCompleted&&',svc.indexOf('async signal(')));
+ assert.match(entry,/if\(reverseCompleted\)/);
+ assert.match(entry,/\}else\{\s*const a=await this\.inspect\(\);\s*quotePrice=await liveQuote\(\);[\s\S]*?guardFreshEntry\(\)/);
  assert.match(svc,/if\(existing\)\{\s+\/\/ Complete quote\/lot\/collateral validation BEFORE reduceOnly closes LONG/);
  assert.doesNotThrow(()=>new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });

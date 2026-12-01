@@ -253,7 +253,7 @@ html.dashboardChart.embed.realonly .controls{height:auto!important;min-height:30
 <div id="refHover" class="foot">Trỏ chuột lên nến để xem giá và thời điểm.</div>
 </section>
 <section class="panel execPanel"><h2>BTCUSDT M15 · OCC & lệnh thật</h2>
-<div class="subtitle">SMMA8 H4 (cam/xanh) · Giao cắt L/S · Binance FILLED · SL/TP còn hiệu lực</div>
+<div class="subtitle">SMMA8 H4 (cam/xanh) · L/S lịch sử dựng lại, không phải nhật ký tín hiệu live · Binance FILLED · SL/TP còn hiệu lực</div>
 <canvas id="execution"></canvas>
 <div class="legend"><span style="color:#f2b749">━ OCC Open</span><span style="color:#30c7e5">━ OCC Close</span><span class="good">● L / ▲ BUY</span><span class="bad">● S / ▼ SELL</span><span style="color:#8deca9">━ TP thật</span><span style="color:#ff7280">━ SL thật</span></div>
 <div id="execHover" class="foot">Rê chuột: nến, OCC cross, giá kích hoạt và fill Binance (Order ID).</div>
@@ -807,7 +807,7 @@ async function refresh(days=null){
   $('status').classList.remove('error');drawAll();renderRows();renderHistory();renderInspector();
   $('lastSync').textContent='Đồng bộ '+vn(data.asOf);
   $('status').textContent=data.candles.length+' nến · '+data.signals.length+
-   ' giao cắt · '+data.fills.length+' fill thật · '+
+   ' giao cắt lịch sử dựng lại · '+data.fills.length+' fill thật · '+
    (data.historyGroups?.length||0)+' nhóm đã nhận dạng.'+
    (data.liveReadbackError?' · '+data.liveReadbackError:'');
   return true;

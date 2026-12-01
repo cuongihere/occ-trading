@@ -7,12 +7,37 @@ test('One Windows trading screen has one Binance fill chart and Auto settings po
  const page=read('BINANCE_UI_PREVIEW.html');
  const a=page.indexOf('<header class="topbar">');
  const b=page.indexOf('<section class="kpis">');
- const c=page.indexOf('<section class="topgrid">');
- const d=page.indexOf('<section class="chartWorkbench panel"');
- const e=page.indexOf('<section id="btcPositionSection" class="positionSection"');
+ const c=page.indexOf('<main class="terminalWorkspace">');
+ const end=page.indexOf('</main>',c);
  const f=page.indexOf('<details class="historyDrawer"');
- assert.ok(a>=0&&b>a&&c>b&&d>c&&e>d&&f>e,'Unified page hierarchy');
- assert.match(page,/id="tradeCompareFrame"[\s\S]*?src="\/occ-compare\?embed=1&view=real"/);
+ assert.ok(a>=0&&b>a&&c>b&&end>c&&f>end,'Header, account summary, workspace and history order');
+ const workspace=page.slice(c,end);
+ const watch=workspace.match(/<aside class="terminalWatch">[\s\S]*?<\/aside>/)?.[0];
+ const trade=workspace.match(/<aside class="terminalTrade">[\s\S]*?<\/aside>/)?.[0];
+ const chart=workspace.match(/<section class="chartWorkbench panel"[^>]*>[\s\S]*?<\/section>/)?.[0];
+ assert.ok(watch&&trade&&chart,'Workspace needs separate watchlist, chart and trade sidebar');
+ assert.match(watch,/id="symbolTabs"/);
+ assert.match(trade,/<section class="topgrid">/);
+ assert.match(trade,/id="btcPositionSection"/);
+ assert.match(trade,/id="altPositionSection"/);
+ assert.doesNotMatch(trade,/id="tradeCompareFrame"/);
+ assert.equal((page.match(/id="tradeCompareFrame"/g)||[]).length,1);
+ const frame=chart.match(/<iframe\b[^>]*\bid="tradeCompareFrame"[^>]*>/)?.[0];
+ assert.ok(frame);
+ const source=frame.match(/\bsrc="([^"]+)"/)?.[1];assert.ok(source);
+ const url=new URL(source,'http://127.0.0.1:8080');
+ assert.equal(url.origin,'http://127.0.0.1:8080');
+ assert.equal(url.pathname,'/occ-compare');
+ assert.equal(url.searchParams.get('embed'),'1');
+ assert.equal(url.searchParams.get('view'),'real');
+ assert.equal(url.searchParams.get('dashboard'),'1');
+ assert.match(trade,/<details id="autoConfigDetails" class="autoConfigDetails">/);
+ const settings=page.match(/<dialog id="coinSettingsDialog"[^>]*>[\s\S]*?<\/dialog>/)?.[0];
+ assert.ok(settings,'Per-symbol settings dialog must exist');
+ for(const id of ['coinMargin','coinLeverage','coinSide','coinSl','coinEntryMode',
+  'coinTpMode','coinTp1','coinTp2','coinTp3','coinQty1','coinQty2','coinReverse',
+  'coinLimitBasis','coinLimitOffset','coinLimitWait','coinSave','coinApplyLeverage'])
+  assert.match(settings,new RegExp('id="'+id+'"'),'Per-symbol setting is outside its dialog: '+id);
  assert.match(page,/id="chartWorkbench"/);
  assert.match(page,/href="#chartWorkbench"/);
  assert.match(page,/class="historyDrawerSummary"/);
@@ -59,22 +84,31 @@ test('Trading core and native credential storage unchanged by unified dashboard'
  assert.match(build,/'BINANCE_UI_PREVIEW\.html'/);
  assert.match(build,/'OCC_COMPARE\.html'/);
  assert.match(server,/readVerifiedChartHistory/);
- assert.match(server,/portfolio\.handleSignal\('BTCUSDT',signal,true,/);
+ assert.match(server,/portfolio\.handleSignal\('BTCUSDT',signal,\(\)=>feed\.generation===generation&&feed\.healthy\(\),/);
  assert.match(server,/req\.url==='\/binance'/);
 });
 
-test('Only the selected coin has a visible AUTO switch; bulk-on duplicates are removed',()=>{
+test('Each watchlist coin has separate Settings and AUTO controls; bulk-on duplicates are removed',()=>{
  const page=read('BINANCE_UI_PREVIEW.html');
  const header=page.slice(page.indexOf('<header class="topbar">'),page.indexOf('</header>'));
  const symbols=page.slice(page.indexOf('<section class="symbolStrip"'),page.indexOf('<section class="chartWorkbench'));
  for(const id of ['enabled','altAutoControl','altAutoToggle','altAutoLabel'])
   assert.match(header,new RegExp('id="'+id+'"'));
- assert.match(page,/body\.coinAlt #autoWrap/);
- assert.match(page,/body\.coinAlt #altAutoControl\{display:flex!important/);
+ assert.match(page,/#autoWrap,#altAutoControl\{display:none!important/);
+ assert.match(page,/body\.coinAlt #altAutoControl\{display:none!important/);
  assert.doesNotMatch(symbols,/id="autoAllOn"|id="includeInAll"|BẬT AUTO TỔNG|AUTO tổng/);
  assert.match(symbols,/id="autoAllOff"/);
  assert.match(symbols,/DỪNG AUTO TẤT CẢ/);
  assert.match(page,/el\('altAutoLabel'\)\.textContent=selected/);
  assert.match(page,/el\('altAutoToggle'\)\.disabled=!!row\.busy\|\|\(!row\.armed/);
+ const render=page.slice(page.indexOf('function render(){',page.indexOf('function choose(symbol)')),page.indexOf('async function refresh(){',page.indexOf('function choose(symbol)')));
+ assert.match(render,/for\(const row of model\.rows\)/);
+ assert.match(render,/settings\.onclick=\(\)=>\{choose\(row\.symbol\);el\('openCoinSettings'\)\.click\(\);\}/);
+ assert.match(render,/control\('off',\{symbol:row\.symbol\}\)/);
+ assert.match(render,/control\('on',\{symbol:row\.symbol,confirmation:expected\}\)/);
+ assert.match(render,/!row\.market\?\.ready/);
+ assert.match(render,/actions\.append\(settings,auto\);card\.append\(btn,market,actions\)/);
+ assert.match(render,/row\.lastSignal\.message/);
+ assert.match(page,/L\/S lịch sử trên chart chỉ để tham chiếu/);
  assert.doesNotMatch(page,/el\('autoAllOn'\)|el\('includeInAll'\)/);
 });

@@ -40,7 +40,7 @@ export class BrowserFutures{
   this.squarePublisher=null;
   this.lastAccountSync=null;
   this.api=null;this.environment=null;this.account=null;this.filters=null;
-  this.armed=false;this.busy=false;this.halted=false;this.error=null;this.events=[];this.activeProtection=null;
+  this.armed=false;this.armEpoch=0;this.busy=false;this.halted=false;this.error=null;this.events=[];this.activeProtection=null;
   this.recoveryStatus='idle';this.lastRecoveryCheck=null;this.restoreTask=null;
   this.lastReversal=existsSync(this.reversalPath)?JSON.parse(readFileSync(this.reversalPath,'utf8')):null;
   this.reverseSettleWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -67,7 +67,7 @@ export class BrowserFutures{
   const context=this.auditSignal||this.pendingLimit||null;
   const event={at:Date.now(),symbol:this.symbol,type:clean(type),message:clean(message),
    signalId:context?.id||context?.signalId||null,barTime:context?.barTime||context?.signalBarTime||null};
-  for(const key of ['side','orderType','quantity','price','orderId','clientId','status','executedQty','reason','triggerPrice','candleClose','expiresAt']){
+  for(const key of ['side','orderType','quantity','price','orderId','clientId','status','executedQty','reason','triggerPrice','candleClose','expiresAt','signalDelayMs','queueWaitMs']){
    const v=details[key];if(typeof v==='number'&&Number.isFinite(v))event[key]=v;else if(typeof v==='string')event[key]=clean(v);
   }
   this.events.push(event);this.events=this.events.slice(-50);
@@ -602,12 +602,15 @@ export class BrowserFutures{
   if(this.armed)throw Error('AUTO đã bật');
   if(this.busy||this.pendingLimit)
    throw Error(this.error||'OCC đang xử lý hoặc còn LIMIT chưa đối soát');
+  const requestedEpoch=this.armEpoch;
+  const assertArmCurrent=()=>{if(this.armEpoch!==requestedEpoch)throw Error('AUTO đã được tắt trong lúc kiểm tra');};
   this.busy=true;
   try{
    if(this.canResumeManagedPosition()){
     const saved=await this.verifyManagedPositionForResume();
+    assertArmCurrent();
     this.activeProtection=saved;this.previousProtection=null;
-    this.observeExistingOnly=true;this.armed=true;this.halted=false;this.error=null;
+    this.observeExistingOnly=true;this.armed=true;this.armEpoch++;this.halted=false;this.error=null;
     this.recoveryStatus='monitoring';
     this.log(this.config.reverseOnSignal?'AUTO_REVERSE_RESUMED':'AUTO_OBSERVE_EXISTING',
      'OCC Entry '+saved.entry.orderId+
@@ -624,12 +627,13 @@ export class BrowserFutures{
     throw Error('Yêu cầu BTCUSDT One-way, ISOLATED, đúng đòn bẩy, không có vị thế/lệnh cũ');
    const sizing=this.sizingPreview(this.config,marketPrice);
    if(sizing.status!=='valid')throw Error('Chưa thể bật AUTO: '+sizing.message);
+   assertArmCurrent();
    this.observeExistingOnly=false;
-   this.armed=true;this.recoveryStatus='idle';
+   this.armed=true;this.armEpoch++;this.recoveryStatus='idle';
    this.log('AUTO_ON','BẬT AUTO TIỀN THẬT, chờ tín hiệu BTCUSDT');return this.snapshot();
   }finally{this.busy=false;}
  }
- disarm(){this.armed=false;this.log('AUTO_OFF','Không mở lệnh mới; giữ lệnh SL/TP đã đặt trên Futures thật');return this.snapshot();}
+ disarm(){this.armed=false;this.armEpoch++;this.log('AUTO_OFF','Không mở lệnh mới; giữ lệnh SL/TP đã đặt trên Futures thật');return this.snapshot();}
  close(){
   if(this.pendingLimit)throw Error('Còn LIMIT Binance đang chờ; hủy trước khi ngắt API');
   this.disarm();this.api?.close();this.api=null;this.account=null;this.recoveryStatus='idle';
@@ -889,7 +893,7 @@ export class BrowserFutures{
   }
   throw Error('Binance chưa giải phóng ký quỹ sau khi xác nhận FLAT');
  }
- async signal(signal,feedHealthy,quoteProvider=null){
+ async signal(signal,feedHealthy,quoteProvider=null,dispatchGuard=null){
   const blocked=!this.armed?'AUTO OFF':this.busy?'Bot đang xử lý':this.halted?'Khóa an toàn':this.pendingLimit?'LIMIT đang chờ':this.environment!=='production'?'Chưa kết nối production':!feedHealthy?'Feed chưa đồng bộ':!signal?.side?'Thiếu chiều tín hiệu':null;
   if(blocked){this.log('SIGNAL_SKIPPED',blocked,{side:signal?.side});return;}
   const existing=this.activeProtection;
@@ -906,6 +910,11 @@ export class BrowserFutures{
    return;
   }
 this.busy=true;
+const signalEpoch=this.armEpoch;
+const guardFreshEntry=()=>{
+ if(!this.armed||this.armEpoch!==signalEpoch)throw Error('AUTO đã đổi trạng thái trước khi gửi lệnh');
+ if(typeof dispatchGuard==='function')dispatchGuard();
+};
 let reverseAttempted=false,reverseCompleted=false,entrySubmissionPossible=false;
 let reversedFlatAccount=null,preparedReversePrice=null;
 try{
@@ -946,6 +955,7 @@ try{
    plannedQty:indicative.quantityBTC,reason:null});
  }
  if(existing){
+  guardFreshEntry();
   reverseAttempted=true;
   this.markReversal('CLOSE_SENDING');
   const closed=await this.reverseManagedPosition(signal);
@@ -961,10 +971,11 @@ try{
  // Do not request a second potentially stale aggTrade after closing LONG.
  // Reverse reuses the price preflighted before closing, with post-close
  // Binance balance settlement reconciled only through read-only calls.
- const quotePrice=reverseCompleted?preparedReversePrice:await liveQuote();
+ let quotePrice=reverseCompleted?preparedReversePrice:null;
  if(!reverseCompleted&&this.config.entryMode==='LIMIT_PULLBACK'){
   const a=await this.inspect();
-  await this.submitLimit(signal,a,quotePrice);
+  quotePrice=await liveQuote();
+  await this.submitLimit(signal,a,quotePrice,guardFreshEntry);
   return;
  }
  let plan;
@@ -977,7 +988,14 @@ try{
    ' MARKET '+plan.qtyBTC+' BTC (ENTRY thông thường: '+this.config.entryMode+')');
  }else{
   const a=await this.inspect();
+  quotePrice=await liveQuote();
   plan=draftProtectedOrder({side:signal.side,account:a,filters:this.filters,quotePrice},this.config);
+  guardFreshEntry();
+ }
+ if(reverseCompleted&&(!this.armed||this.armEpoch!==signalEpoch)){
+  this.markReversal('CANCELLED_BY_OPERATOR',{reason:'AUTO đã đổi trạng thái khi đợi đối soát FLAT'});
+  this.log('REVERSE_STOPPED','Vị thế cũ đã FLAT; AUTO đổi trạng thái, không mở vị thế mới.');
+  return;
  }
 const clientId=(this.symbol==='BTCUSDT'?'OCCBTC-':'OCCM-')+randomBytes(7).toString('hex');
 // From this point an entry might be sent; unknown outcomes require a safety halt.

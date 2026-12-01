@@ -3,13 +3,17 @@ import {sizeBTC,validateLiveConfig,liveTargets,roundTick} from './futures-sizing
 const num=(v,k)=>{const x=Number(v);if(!Number.isFinite(x))throw Error('Invalid '+k);return x;};
 export function validateExchangeState(state,settings){
  const c=validateLiveConfig(settings);
- if(!/^[A-Z0-9]{2,20}USDT$/.test(state?.symbol||'')||state?.contractType!=='PERPETUAL')throw Error('Active USDT perpetual required');
+ // Match the verified contract types admitted by BrowserFutures.inspect().
+ // TradFi contracts use the same symbol-scoped execution and protection gates.
+ if(!/^[A-Z0-9]{2,20}USDT$/.test(state?.symbol||'')||
+    !['PERPETUAL','TRADIFI_PERPETUAL'].includes(state?.contractType))
+  throw Error('Active USDT perpetual required');
  if(state?.dualSidePosition!==false)throw Error('One-way mode required');
  if(String(state?.marginType).toUpperCase()!=='ISOLATED')throw Error('ISOLATED margin required');
  if(num(state.leverage,'leverage')!==c.leverage)throw Error('Leverage mismatch: configure manually on Binance first');
  if(state?.canTrade!==true)throw Error('Futures permission missing');
  if(state?.hasOtherPositions||state?.hasUnknownOrders)throw Error('Unmanaged exchange positions/orders');
- if(Math.abs(num(state.positionBTC,'positionBTC'))>1e-10)throw Error('Must be flat before opening BTCUSDT');
+ if(Math.abs(num(state.positionBTC,'positionBTC'))>1e-10)throw Error('Must be flat before opening '+state.symbol);
  return c;
 }
 export function draftProtectedOrder({side,account,filters,quotePrice},settings){

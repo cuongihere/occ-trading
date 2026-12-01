@@ -56,14 +56,17 @@ const feed=new BinanceFeed({
  },
  onCandle(bar,opts){
   const signal=liveSignalEngine.onCandle(bar,opts);
-  if(signal&&opts.live)
-   portfolio.handleSignal('BTCUSDT',signal,feed.healthy(),
+  if(signal&&opts.live){
+   const generation=feed.generation;
+   portfolio.handleSignal('BTCUSDT',signal,()=>feed.generation===generation&&feed.healthy(),
     ()=>btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}))
     .catch(e=>console.error('Futures AUTO:',e.message));
+  }
  },
  onTrade(t){btcMarketQuote.updateTrade(t);},
  onMark(m){btcMarketQuote.updateMark(m);}
 });
+portfolio.attachMarket('BTCUSDT',{feed,engine:liveSignalEngine,quote:btcMarketQuote});
 const binancePreviewHtml=readFileSync(new URL('./BINANCE_UI_PREVIEW.html',import.meta.url),'utf8');
 const comparisonHtml=readFileSync(new URL('./OCC_COMPARE.html',import.meta.url),'utf8');
 const tradingViewReferenceHtml=readFileSync(new URL('./OCC_TV_WIDGET.html',import.meta.url),'utf8');
@@ -371,12 +374,10 @@ if(req.url==='/api/binance/live-status'){res.setHeader('Content-Type','applicati
 });
 server.on('error',error=>{console.error(error.message);shutdown(1);});
 const port=Number(process.env.PORT||8080);if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid PORT');
-const futuresMonitor=setInterval(()=>browserFutures.monitor().catch(e=>console.error('Futures position monitor:',e.message)),15000);futuresMonitor.unref();
-const limitMonitor=setInterval(()=>browserFutures.pollLimit().catch(e=>console.error('LIMIT BTC monitor:',e.message)),2500);limitMonitor.unref();
+const limitMonitor=setInterval(()=>portfolio.pollLimits().catch(e=>console.error('LIMIT monitor:',e.message)),2500);limitMonitor.unref();
 const accountRefresh=setInterval(()=>browserFutures.refreshAccountOverview().catch(e=>{
   console.error('Futures account refresh:',e.message);
 }),25000);accountRefresh.unref();
-const unifiedScan=setInterval(()=>portfolio.tick().catch(e=>console.error('Unified OCC scan:',e.message)),30000);unifiedScan.unref();
 const unifiedMonitor=setInterval(()=>portfolio.monitor().catch(e=>console.error('Unified OCC monitor:',e.message)),15000);unifiedMonitor.unref();
 // Read-only public OCC M15 scan; posting is independently opt-in per group.
 const squareScan=setInterval(()=>{
@@ -391,10 +392,12 @@ server.listen(port,'127.0.0.1',()=>{
  browserFutures.restoreSavedConnection().then(()=>{if(browserFutures.api)return portfolio.connectPeers();})
   .catch(e=>console.error('Saved Binance credentials/unified peers:',e.message));
  feed.connect();
+ portfolio.startFeeds();
 });
 function shutdown(code=0){
  if(closing)return;closing=true;
- clearInterval(futuresMonitor);clearInterval(limitMonitor);clearInterval(accountRefresh);clearInterval(liveHistoryRefresh);clearInterval(unifiedScan);clearInterval(unifiedMonitor);clearInterval(squareScan);
+ clearInterval(limitMonitor);clearInterval(accountRefresh);clearInterval(liveHistoryRefresh);clearInterval(unifiedMonitor);clearInterval(squareScan);
+ portfolio.stopFeeds();
  portfolio.detach().catch(e=>console.error('Shutdown peer audit:',e.message));
  try{browserFutures.close();}catch{}
  try{feed.disconnect();}catch{}

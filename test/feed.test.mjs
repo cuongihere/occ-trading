@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {BinanceFeed} from '../server-feed.mjs';
 // Controlled test fixtures only. No network access and no fixture path in production.
 const BASE = 1800000900000;
-function fixture() {
+function fixture(symbol='BTCUSDT') {
   let now=BASE;
   const seen={trades:[],candles:[],states:[],marks:[]};
-  const feed=new BinanceFeed({clock:()=>now,onTrade:x=>seen.trades.push(x),onCandle:(x,o)=>seen.candles.push([x,o]),onStatus:x=>seen.states.push(x),onMark:x=>seen.marks.push(x)});
+  const feed=new BinanceFeed({symbol,clock:()=>now,onTrade:x=>seen.trades.push(x),onCandle:(x,o)=>seen.candles.push([x,o]),onStatus:x=>seen.states.push(x),onMark:x=>seen.marks.push(x)});
   feed.lastClosed=BASE-1800000;
-  const trade=(id=1,t=now)=>({e:'aggTrade',E:t,T:t,s:'BTCUSDT',a:id,p:'50000'});
-  const kline=(closed=false)=>({e:'kline',E:now,s:'BTCUSDT',k:{i:'15m',x:closed,t:BASE-900000,T:BASE-1,o:'50000',c:'50001'}});
+  const trade=(id=1,t=now)=>({e:'aggTrade',E:t,T:t,s:symbol,a:id,p:'50000'});
+  const kline=(closed=false)=>({e:'kline',E:now,s:symbol,k:{s:symbol,i:'15m',x:closed,t:BASE-900000,T:BASE-1,o:'50000',c:'50001'}});
   return {feed,seen,trade,kline,advance:ms=>now+=ms};
 }
 test('buffered history never becomes a trade; live trade dedup and audit timestamps',()=>{
@@ -54,4 +54,102 @@ test('WebSocket envelope is audited before downstream trade callback',async()=>{
   const f=new BinanceFeed({clock:()=>BASE,onRaw:x=>{order.push('raw');assert.equal(x.receivedAt,BASE);assert.equal(x.exchangeAt,BASE);},onTrade:()=>order.push('trade')});
   try {await f.connect();socket.onmessage({data:JSON.stringify({data:{e:'kline',E:BASE,s:'BTCUSDT',k:{i:'15m',x:false}}})});socket.onmessage({data:JSON.stringify({data:{e:'aggTrade',E:BASE,T:BASE,s:'BTCUSDT',a:4,p:'50000'}})});assert.deepEqual(order,['raw','raw','trade']);}
   finally {f.disconnect();globalThis.fetch=oldFetch;globalThis.WebSocket=oldWS;}
+});
+test('XAU live closed M15 emits once; provisional, duplicate and history events cannot create live signals',()=>{
+  const {feed,seen,trade,kline}=fixture('XAUUSDT');
+  feed.consume(kline());
+  feed.consume(trade());
+  assert.equal(seen.candles.length,0);
+  assert.equal(seen.trades[0].symbol,'XAUUSDT');
+  assert.equal(seen.states.at(-1).symbol,'XAUUSDT');
+  assert.match(seen.states.at(-1).message,/XAUUSDT/);
+  feed.consume(kline(true));
+  feed.consume(kline(true));
+  assert.equal(seen.candles.length,1);
+  assert.equal(seen.candles[0][0].symbol,'XAUUSDT');
+  assert.equal(seen.candles[0][1].live,true);
+
+  const history=fixture('XAUUSDT');
+  history.feed.consume(history.kline());
+  history.feed.consume(history.trade());
+  history.feed.consume(history.kline(true),false);
+  history.feed.consume(history.kline(true),true);
+  assert.equal(history.seen.candles.length,1);
+  assert.equal(history.seen.candles[0][1].live,false);
+});
+test('per-symbol feed rejects cross-symbol outer and inner kline payloads before changing candle state',()=>{
+  const {feed,seen,trade,kline}=fixture('XAUUSDT');
+  assert.throws(()=>feed.consume({...trade(),s:'BTCUSDT'}),/Sai hợp đồng/);
+  const wrongInner=kline(true);wrongInner.k.s='BTCUSDT';
+  assert.throws(()=>feed.consume(wrongInner),/Sai hợp đồng/);
+  assert.equal(seen.trades.length,0);
+  assert.equal(seen.candles.length,0);
+  assert.equal(feed.lastClosed,BASE-1800000);
+});
+test('feed accepts only exact uppercase USDT symbols before opening a connection',()=>{
+  assert.equal(new BinanceFeed().symbol,'BTCUSDT');
+  for(const symbol of ['xauusdt','XAUUSDC','XAUUSDT/other',' XAUUSDT',123,null,'USDT'])
+    assert.throws(()=>new BinanceFeed({symbol}),/không hợp lệ/);
+});
+test('XAU TradFi bootstrap scopes REST, routed streams and metadata; retired socket events are ignored',async()=>{
+  const oldFetch=globalThis.fetch,oldWS=globalThis.WebSocket;
+  const requests=[],ready=[],trades=[],marks=[];let socket;
+  globalThis.fetch=async url=>{
+    requests.push(url);
+    return {ok:true,json:async()=>url.endsWith('/time')?{serverTime:BASE}:url.endsWith('/exchangeInfo')?
+      {symbols:[{symbol:'XAUUSDT',contractType:'TRADIFI_PERPETUAL',status:'TRADING',quoteAsset:'USDT',marginAsset:'USDT',filters:[
+        {filterType:'LOT_SIZE',stepSize:'0.001',minQty:'0.001'},
+        {filterType:'MIN_NOTIONAL',notional:'5'},
+        {filterType:'PRICE_FILTER',tickSize:'0.01'}]}]}:
+      [[BASE-900000,'3000','3001','2999','3000','1',BASE-1]]};
+  };
+  globalThis.WebSocket=class {
+    constructor(url){
+      assert.equal(url,'wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade/xauusdt@markPrice@1s/xauusdt@kline_15m');
+      socket=this;queueMicrotask(()=>this.onopen?.());
+    }
+    close(){}
+  };
+  const feed=new BinanceFeed({symbol:'XAUUSDT',clock:()=>BASE,onReady:x=>ready.push(x),onTrade:x=>trades.push(x),onMark:x=>marks.push(x)});
+  try {
+    await feed.connect();
+    assert.equal(ready.length,1);
+    assert.equal(ready[0].symbol,'XAUUSDT');
+    assert.equal(ready[0].contractType,'TRADIFI_PERPETUAL');
+    assert.ok(requests.includes('https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=4h&limit=500'));
+    assert.ok(requests.includes('https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=15m&limit=1000'));
+    assert.equal(requests.some(url=>url.includes('BTCUSDT')),false);
+    const message=socket.onmessage;
+    const emit=d=>message({data:JSON.stringify({data:d})});
+    emit({e:'kline',E:BASE,s:'XAUUSDT',k:{s:'XAUUSDT',i:'15m',x:false}});
+    emit({e:'aggTrade',E:BASE,T:BASE,s:'XAUUSDT',a:1,p:'3000'});
+    emit({e:'markPriceUpdate',E:BASE,T:BASE+10000,s:'XAUUSDT',p:'3001',r:'0.001'});
+    assert.equal(feed.healthy(),true);
+    assert.equal(trades[0].symbol,'XAUUSDT');
+    assert.equal(marks[0].symbol,'XAUUSDT');
+    feed.disconnect();
+    emit({e:'aggTrade',E:BASE,T:BASE,s:'XAUUSDT',a:2,p:'4000'});
+    assert.equal(trades.length,1);
+  } finally {feed.disconnect();globalThis.fetch=oldFetch;globalThis.WebSocket=oldWS;}
+});
+test('non-BTC bootstrap requires verified USDT quote and margin assets and a supported trading contract',async()=>{
+  const oldFetch=globalThis.fetch,oldWS=globalThis.WebSocket;
+  globalThis.WebSocket=class {constructor(){queueMicrotask(()=>this.onopen?.());}close(){}};
+  try {
+    for(const attributes of [
+      {quoteAsset:undefined},{marginAsset:undefined},{quoteAsset:'USDC'},
+      {marginAsset:'BTC'},{contractType:'CURRENT_QUARTER'},{status:'SETTLING'}
+    ]) {
+      let ready=false;const states=[];
+      globalThis.fetch=async url=>({ok:true,json:async()=>url.endsWith('/time')?{serverTime:BASE}:url.endsWith('/exchangeInfo')?
+        {symbols:[{symbol:'XAUUSDT',contractType:'TRADIFI_PERPETUAL',status:'TRADING',quoteAsset:'USDT',marginAsset:'USDT',...attributes}]}:
+        [[BASE-900000,'3000','3001','2999','3000','1',BASE-1]]});
+      const feed=new BinanceFeed({symbol:'XAUUSDT',clock:()=>BASE,onReady:()=>{ready=true;},onStatus:x=>states.push(x)});
+      try {
+        await feed.connect();
+        assert.equal(ready,false);
+        assert.ok(states.some(x=>x.state==='blocked'&&/XAUUSDT/.test(x.message)));
+      } finally {feed.disconnect();}
+    }
+  } finally {globalThis.fetch=oldFetch;globalThis.WebSocket=oldWS;}
 });

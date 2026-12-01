@@ -865,6 +865,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .terminalWatch .watchCardActions button{width:100%;min-width:0;min-height:32px;padding:5px 3px!important;font-size:10px!important;text-align:center;white-space:normal;overflow-wrap:anywhere}
 .terminalWatch .watchAuto.isOn{background:#12352b!important;color:#81e6b4!important;border-color:#285743!important}
 .terminalWatch .watchAuto.isHalted{border-color:#d39a5a!important}
+.watchMarket,.watchSignal{font-size:10px;line-height:1.4;padding:3px 8px;overflow-wrap:anywhere;color:#a9bfd4}
+.watchMarket.ready{color:#81e6b4}.watchSignal{border-top:1px solid #263342}
+#selectedChartLive{margin:0;padding:5px 12px;font-size:11px;line-height:1.4;color:#b9cddd;flex:none;overflow-wrap:anywhere}
 #autoWrap,#altAutoControl{display:none!important}
 body.coinAlt #altAutoControl{display:none!important}
 .selectedConfigCard #openCoinSettings{display:none!important}
@@ -929,6 +932,7 @@ body.coinAlt #altAutoControl{display:none!important}
    <a id="selectedChartExpand" href="/occ-compare?view=real" class="chartExpand" target="_blank" rel="noopener noreferrer">Mở rộng</a>
   </div>
  </div>
+ <p id="selectedChartLive" role="status">Đang đồng bộ tín hiệu live · L/S lịch sử trên chart chỉ để tham chiếu.</p>
  <iframe id="tradeCompareFrame" title="Biểu đồ nến thật BTCUSDT và lệnh OCC thực tế trên Binance"
   src="/occ-compare?embed=1&view=real&dashboard=1" loading="eager" referrerpolicy="no-referrer"></iframe>
 </section>
@@ -970,7 +974,7 @@ body.coinAlt #altAutoControl{display:none!important}
    <label>Ký quỹ USDT<input id="marginUSDT" type="number" step="any" min=".01"></label>
    <label>Đòn bẩy<input id="leverage" type="number" step="1" min="1" max="20"></label>
    <label>Chiều<select id="side"><option value="BOTH">Long &amp; Short</option><option value="LONG">Chỉ Long</option><option value="SHORT">Chỉ Short</option></select></label>
-   <label>Vào lệnh<select id="entryMode"><option value="MARKET">Market</option><option value="LIMIT_PULLBACK">Limit hồi giá</option></select></label>
+   <label>Vào lệnh<select id="entryMode"><option value="MARKET">Market · gửi khi xác nhận tín hiệu</option><option value="LIMIT_PULLBACK">Limit · chờ hồi giá, có thể không khớp</option></select></label>
    <label>Mốc LIMIT<select id="limitBasis"><option value="OCC_CROSS">Giá giao cắt OCC</option><option value="M15_CLOSE">Đóng nến M15</option><option value="OCC_TRIGGER">Giá BTC kích hoạt OCC (LIMIT chính xác)</option></select></label>
    <label>Lệch (%)<input id="limitOffsetPct" type="number" min=".01" max="1" step=".01"></label>
    <label>Chờ (s)<input id="limitWaitSeconds" type="number" min="30" max="180" step="5"></label>
@@ -1130,7 +1134,7 @@ body.coinAlt #altAutoControl{display:none!important}
 <dialog id="botActivityDialog" class="coinDialog botActivityDialog">
  <div class="auditHeader"><h2>Nhật ký hoạt động bot · Live</h2><button type="button" id="closeBotActivity">Đóng</button></div>
  <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
- <p class="small" id="auditStatus" role="status">Chỉ ghi nhận sự kiện thực tế từ khi cập nhật. Không suy ra lệnh từ tín hiệu lịch sử trên chart. Mã ngoài BTC chỉ quét khi AUTO ON và không khóa.</p>
+ <p class="small" id="auditStatus" role="status">Tín hiệu live từ WebSocket nến đóng M15. AUTO OFF vẫn theo dõi, không gửi lệnh. L/S lịch sử trên chart chỉ để tham chiếu.</p>
  <div class="auditScroll"><table><thead><tr><th>Thời gian VN</th><th>Mã</th><th>Sự kiện</th><th>Chi tiết / lý do</th><th>Order / Signal ID</th></tr></thead><tbody id="auditRows"></tbody></table></div>
 </dialog>
 <dialog id="coinSettingsDialog" class="coinDialog">
@@ -1139,7 +1143,7 @@ body.coinAlt #altAutoControl{display:none!important}
   <label>Ký quỹ USDT<input id="coinMargin" type="number" min=".01" step="any"></label>
   <label>Đòn bẩy 1–20x<input id="coinLeverage" type="number" min="1" max="20" step="1"></label>
   <label>Chiều<select id="coinSide"><option value="BOTH">LONG & SHORT</option><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select></label>
-  <label>Entry<select id="coinEntryMode"><option value="MARKET">MARKET</option><option value="LIMIT_PULLBACK">LIMIT Pullback</option></select></label>
+  <label>Entry<select id="coinEntryMode"><option value="MARKET">MARKET · gửi khi xác nhận tín hiệu</option><option value="LIMIT_PULLBACK">LIMIT · chờ hồi giá, có thể không khớp</option></select></label>
   <label>SL (%)<input id="coinSl" type="number" step="any" min=".1"></label>
   <label>TP mode<select id="coinTpMode"><option value="Percent">Percent (%)</option><option value="Points">Points</option></select></label>
   <label>TP1<input id="coinTp1" type="number" step="any"></label>
@@ -2023,7 +2027,7 @@ setInterval(squareRefresh,30000);
 // every additional symbol uses the SAME protected OCC executor and chart.
 const unifiedUI=(()=>{
  const el=id=>document.getElementById(id);
- let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0;
+ let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0,watchSignature='';
  const pendingAuto=new Set();
  const current=()=>model?.rows?.find(row=>row.symbol===selected)||null;
  const msg=text=>{el('altActionStatus').textContent=String(text||'');};
@@ -2059,20 +2063,29 @@ const unifiedUI=(()=>{
  }
  function render(){
   if(!model)return;
-  const list=el('symbolTabs');list.replaceChildren();
-  for(const row of model.rows){
+  // Keep buttons mounted across unchanged one-second status updates.
+  const signature=JSON.stringify([selected,[...pendingAuto].sort(),model.rows.map(row=>[
+   row.symbol,row.armed,row.busy,row.connected,row.halted,!!row.pendingLimit,row.error,
+   row.config?.reverseOnSignal,row.market?.state,row.market?.ready,row.lastSignal
+  ])]);
+  if(signature!==watchSignature){
+   watchSignature=signature;
+   const list=el('symbolTabs');list.replaceChildren();
+   for(const row of model.rows){
    const btn=document.createElement('button');btn.type='button';btn.textContent=row.symbol;
    btn.className=(selected===row.symbol?'active ':'')+(row.armed?'armed':'');
    btn.title=row.error||'Chọn biểu đồ và vị thế '+row.symbol;
    btn.onclick=()=>choose(row.symbol);
    const card=document.createElement('div');card.className='watchCard'+(selected===row.symbol?' selected':'');
+   const market=document.createElement('div');market.className='watchMarket'+(row.market?.ready?' ready':'');
+   market.textContent=row.market?.ready?'● WebSocket sẵn sàng':'● '+(row.market?.state==='connecting'?'Đang đồng bộ nến':'Chờ dữ liệu trực tiếp');
    const actions=document.createElement('div');actions.className='watchCardActions';
    const settings=document.createElement('button');settings.type='button';settings.className='minor watchSettings';settings.textContent='Settings';settings.title='Cài đặt lệnh '+row.symbol;
    settings.onclick=()=>{choose(row.symbol);el('openCoinSettings').click();};
    const auto=document.createElement('button');auto.type='button';auto.className='watchAuto'+(row.armed?' isOn':'')+(row.halted?' isHalted':'');
    auto.textContent=row.armed?'AUTO ON':row.halted?'AUTO LOCK':'AUTO OFF';auto.setAttribute('aria-pressed',String(!!row.armed));
    auto.title=(row.armed?'Tắt':'Bật')+' AUTO '+row.symbol;
-   auto.disabled=pendingAuto.has(row.symbol)||!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit));
+   auto.disabled=pendingAuto.has(row.symbol)||!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit||!row.market?.ready));
    auto.onclick=async()=>{
     if(pendingAuto.has(row.symbol))return;
     pendingAuto.add(row.symbol);auto.disabled=true;
@@ -2092,11 +2105,23 @@ const unifiedUI=(()=>{
     }catch(e){alert(row.symbol+': '+e.message);}
     finally{pendingAuto.delete(row.symbol);await refresh();render();}
    };
-   actions.append(settings,auto);card.append(btn,actions);list.append(card);
+   actions.append(settings,auto);card.append(btn,market,actions);
+   if(row.lastSignal){
+    const live=document.createElement('div');live.className='watchSignal';
+    const time=new Date(row.lastSignal.time).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'});
+    live.textContent=row.lastSignal.side+' '+time+' · '+row.lastSignal.message;
+    live.title=row.lastSignal.status;card.append(live);
+   }
+   list.append(card);
+   }
   }
   const row=current();if(!row)return;
   el('selectedConfigSymbol').textContent=selected;
   const c=row.config;
+  const latest=row.lastSignal;
+  el('selectedChartLive').textContent=latest?
+   'Live '+selected+': '+latest.side+' · '+new Date(latest.time).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})+' · '+latest.message+' | L/S lịch sử trên chart chỉ để tham chiếu.':
+   selected+': '+(row.market?.ready?'Đang theo dõi nến đóng M15':'Chờ WebSocket đồng bộ')+' · Chưa có tín hiệu live trong phiên này. L/S lịch sử trên chart chỉ để tham chiếu.';
   el('selectedConfigOverview').textContent=c ? `${c.marginUSDT??'—'} USDT · ${c.leverage??'—'}x · ${c.side??'—'}\n${c.entryMode??'—'} · SL ${c.slPercent??'—'}%\nTP ${c.tp1Val??'—'} / ${c.tp2Val??'—'} / ${c.tp3Val??'—'} ${c.tpMode==='Points'?'points':'%'}` : 'Chưa có cấu hình';
   el('unifiedPositionCount').textContent=String(model.openPositions??0);
   el('unifiedStatus').textContent=(model.armedCount||0)+' AUTO ON · '+(model.openPositions||0)+' vị thế';
@@ -2105,7 +2130,7 @@ const unifiedUI=(()=>{
   el('altAutoControl').className='auto altOnly'+(row.armed?' on':'')+(row.halted?' halted':'');
   el('altBotStatus').textContent=row.halted?'KHÓA AN TOÀN':row.armed?'AUTO ON':'AUTO OFF';
   // Allow OFF while armed even if Binance disconnects or the executor is halted.
-  el('altAutoToggle').disabled=!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit));
+  el('altAutoToggle').disabled=!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit||!row.market?.ready));
   el('altPositionTitle').textContent='Lệnh đang chạy · '+selected;
   const pending=row.pendingLimit;
   el('altPendingBox').hidden=!pending;
@@ -2303,7 +2328,7 @@ const unifiedUI=(()=>{
  el('altHistory').addEventListener('toggle',()=>{if(el('altHistory').open)readHistory();});
  el('openHistoryBtn').addEventListener('click',()=>{if(selected==='BTCUSDT')return;el('altHistoryTitle').textContent='Lịch sử giao dịch · '+selected;el('altHistoryChart').href='/occ-compare?view=real&symbol='+encodeURIComponent(selected);el('altHistorySummary').textContent='Đang đồng bộ…';el('altHistoryRows').replaceChildren();el('altHistoryDialog').showModal();el('altHistory').open=true;readHistory();});
  el('closeAltHistory').onclick=()=>el('altHistoryDialog').close();
- refresh();setInterval(refresh,6500);
+ refresh();setInterval(refresh,1000);
  return {refresh,choose,readSelected};
 })();
 </script>
@@ -2321,14 +2346,14 @@ const unifiedUI=(()=>{
    const rows=data.events.filter(e=>filter.value==='ALL'||(filter.value==='SIGNAL'?/SIGNAL|WARMUP|RESYNC/.test(e.type):filter.value==='ERROR'?/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type):/ENTRY|LIMIT|PROTECT|TP|FLAT|REVERSE/.test(e.type)));
    for(const e of rows){
     const tr=document.createElement('tr');
-    const detail=[e.message,e.side,e.orderType,e.quantity!=null?'KL '+e.quantity:'',e.price!=null?'Giá '+e.price:'',e.executedQty!=null?'Khớp '+e.executedQty:'',e.status,e.triggerPrice!=null?'Trigger '+e.triggerPrice:''].filter(Boolean).join(' · ');
+    const detail=[e.message,e.side,e.orderType,e.quantity!=null?'KL '+e.quantity:'',e.price!=null?'Giá '+e.price:'',e.executedQty!=null?'Khớp '+e.executedQty:'',e.status,e.triggerPrice!=null?'Trigger '+e.triggerPrice:'',e.signalDelayMs!=null?'Nhận sau đóng nến '+e.signalDelayMs+' ms':'',e.queueWaitMs!=null?'Chờ xử lý '+e.queueWaitMs+' ms':''].filter(Boolean).join(' · ');
     const values=[new Date(e.at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}),e.symbol,e.type,detail,[e.orderId,e.clientId,e.signalId].filter(Boolean).join(' / ')];
     for(const v of values){const td=document.createElement('td');td.textContent=v;tr.append(td);}
     if(/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type))tr.children[2].className='auditError';
     else if(/PROTECTED|FILLED/.test(e.type))tr.children[2].className='auditOk';
     list.append(tr);
    }
-   by('auditStatus').textContent=(rows.length?rows.length+' sự kiện':'Chưa có sự kiện phù hợp')+' · tối đa 500 gần nhất · lưu từ bản cập nhật này. Mã ngoài BTC chỉ quét khi AUTO ON và không khóa. '+(data.warnings||[]).join(' · ');
+   by('auditStatus').textContent=(rows.length?rows.length+' sự kiện':'Chưa có sự kiện phù hợp')+' · tối đa 500 gần nhất · Tín hiệu live từ nến đóng M15; AUTO OFF vẫn theo dõi, không gửi lệnh. '+(data.warnings||[]).join(' · ');
   }catch(e){by('auditStatus').textContent=e.message;}finally{busy=false;}
  }
  by('openBotActivity').onclick=()=>{dialog.showModal();load();};by('closeBotActivity').onclick=()=>dialog.close();

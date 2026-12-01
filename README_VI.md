@@ -1,5 +1,18 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Tín hiệu WebSocket từng mã và sửa Entry TradFi (01/12/2026)
+
+- BTC và các mã đã thêm đều theo dõi `kline_15m`, `aggTrade`, `markPrice` qua WebSocket đúng mã. Mã ngoài BTC không còn đợi vòng quét REST 30 giây. Nến M15 phải được Binance xác nhận đã đóng; giao cắt khi nến chưa đóng không phải tín hiệu của chế độ này.
+- Feed và chỉ báo đồng bộ ngay khi mở app/thêm mã, kể cả AUTO OFF. Chỉ bật AUTO khi feed sẵn sàng. Không phát lại tín hiệu lịch sử, nến trong lúc mất kết nối hoặc tín hiệu xuất hiện trước khi bật AUTO.
+- Sửa lỗi kiểm tra Entry chỉ nhận `PERPETUAL`, trong khi bước kết nối đã nhận `TRADIFI_PERPETUAL`. MARKET và LIMIT của mã TradFi nay dùng cùng kiểm tra One-way, ISOLATED, leverage, số dư, khối lượng và SL/TP như các mã còn lại.
+- Tín hiệu mới xếp cùng hàng đợi với từng thao tác giám sát vị thế/hủy LIMIT, tránh mất tín hiệu chỉ vì monitor đang bận. Mỗi mã/nến/chiều chỉ xử lý một lần trong phiên. Trước gửi Entry kiểm tra lại AUTO, phiên bật AUTO, feed và tuổi tín hiệu; không gửi lại POST có kết quả chưa rõ.
+- Settings từng mã: **MARKET** gửi khi tín hiệu đóng nến hợp lệ; **LIMIT Pullback** đợi giá hồi và có thể hết hạn mà không khớp. Cập nhật code không tự đổi chế độ đã lưu. MARKET không bảo đảm khớp đúng giá đóng nến/giá đang hiển thị.
+- Mỗi thẻ mã hiện WebSocket sẵn sàng/chờ đồng bộ, tín hiệu live gần nhất và kết quả xử lý. Nhật ký ghi thời gian từ đóng nến đến nhận tín hiệu, thời gian chờ xử lý, Entry/ACK hoặc lý do bỏ qua. Các mũi tên L/S trên chart là lịch sử dựng lại với cửa sổ seed riêng; không thay thế nhật ký tín hiệu live.
+- LIMIT từng mã được đối soát theo lịch 2,5 giây thay vì ghép vào vòng 15 giây. Đây vẫn là polling trạng thái lệnh; chưa tích hợp User Data Stream. Thời gian thực tế còn phụ thuộc lượt đang xử lý và phản hồi Binance. STOP/TP chỉ được xác nhận từ phản hồi sàn.
+- Khởi động lại vẫn AUTO OFF; disconnect API không dừng feed thị trường công khai. Giữ thư mục `data/` khi cập nhật.
+
+Kiểm tra: `node --test` với API/WebSocket giả lập, gồm TradFi MARKET/LIMIT, tín hiệu đến trong lúc monitor bận, chống trùng, reconnect, AUTO OFF trong lúc kiểm tra và SL trước TP. Chưa kiểm chứng end-to-end trên tài khoản Binance Production.
+
 ## Windows — gia cố đảo chiều OCC sau khi đã đóng vị thế (16/11/2026)
 
 - Trước khi gửi MARKET reduceOnly đóng LONG/SHORT, AUTO phải có giá Binance trực tiếp còn hiệu lực, bộ ba TP BTC chia được, cấu hình One-way/ISOLATED/đòn bẩy đúng và tài sản dự kiến đủ ký quỹ chiều ngược. Nếu không đủ, **không đóng vị thế cũ**; STOP cũ vẫn hoạt động.

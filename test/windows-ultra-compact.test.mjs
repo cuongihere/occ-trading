@@ -8,7 +8,16 @@ test('Desktop Futures fits one viewport and chart gets all remaining height',()=
  assert.match(ui,/height:100dvh!important/);
  assert.match(ui,/overflow:hidden!important/);
  assert.match(ui,/#tradeCompareFrame\{[\s\S]*?flex:1 1 auto!important/);
- assert.match(ui,/id="tradeCompareFrame"[\s\S]*?src="\/occ-compare\?embed=1&view=real"/);
+ const frame=ui.match(/<iframe\b[^>]*\bid="tradeCompareFrame"[^>]*>/)?.[0];
+ assert.ok(frame,'Single trading chart frame must exist');
+ const src=frame.match(/\bsrc="([^"]+)"/)?.[1];
+ assert.ok(src);
+ const url=new URL(src,'http://127.0.0.1:8080');
+ assert.equal(url.origin,'http://127.0.0.1:8080');
+ assert.equal(url.pathname,'/occ-compare');
+ assert.equal(url.searchParams.get('embed'),'1');
+ assert.equal(url.searchParams.get('view'),'real');
+ assert.equal(url.searchParams.get('dashboard'),'1');
  assert.match(chart,/html\.embed\.realonly main\{height:100%!important/);
  assert.match(chart,/html\.embed\.realonly \.execPanel canvas\{[\s\S]*?height:0!important/);
  assert.match(chart,/id="showMA" checked/);

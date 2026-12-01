@@ -114,15 +114,16 @@ test('Cannot remove a coin without two live Binance FLAT reads, never from cache
  assert.equal(p.get('ETHUSDT'),null);
 });
 test('Two simultaneous OCC entry signals share one serialization lock',async t=>{
- const {p}=fixture(t,{now:1_800_000});await p.add('ETHUSDT');
+ const {p,btc}=fixture(t,{now:1_800_000});await p.add('ETHUSDT');
  const peer=p.get('ETHUSDT');peer.armed=true;
  let concurrent=0,maxConcurrent=0,calls=0;
  peer.signal=async()=>{concurrent++;calls++;maxConcurrent=Math.max(concurrent,maxConcurrent);
   await new Promise(resolve=>setTimeout(resolve,5));concurrent--;};
- const bar={side:'LONG',time:1_700_000};
- await Promise.all([p.handleSignal('ETHUSDT',bar,true),p.handleSignal('ETHUSDT',bar,true)]);
+ btc.armed=true;btc.signal=peer.signal;
+ const bar={side:'LONG',time:1_700_000,barTime:800_000,eligible:true};
+ await Promise.all([p.handleSignal('ETHUSDT',bar,true),p.handleSignal('BTCUSDT',bar,true)]);
  assert.equal(calls,2);assert.equal(maxConcurrent,1);
- await p.handleSignal('ETHUSDT',{...bar,time:0},true);
+ await p.handleSignal('ETHUSDT',{...bar,time:0,barTime:0},true);
  assert.equal(calls,2,'Old signals are never replayed');
 });
 test('Signed Futures transport remains restricted to exactly one explicitly approved contract',async()=>{

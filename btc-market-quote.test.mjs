@@ -38,3 +38,31 @@ test('No invalid, outdated or out-of-order updates to market prices',()=>{
  assert.equal(q.updateMark({price:-1,time:100000,receivedAt:100000}),false);
  assert.equal(q.snapshot({healthy:true,state:'live'}).lastPrice,77000);
 });
+test('XAU quotes are scoped to verified symbol updates and expire independently',()=>{
+ let now=100000;
+ const q=new BtcMarketQuote({symbol:'XAUUSDT',clock:()=>now});
+ assert.equal(q.updateTrade({symbol:'XAUUSDT',price:3000,time:99999,receivedAt:99999}),true);
+ assert.equal(q.updateMark({symbol:'XAUUSDT',price:3001,time:99999,receivedAt:99999}),true);
+ assert.equal(q.updateTrade({symbol:'BTCUSDT',price:77000,time:100000,receivedAt:100000}),false);
+ assert.equal(q.updateMark({symbol:'BTCUSDT',price:77001,time:100000,receivedAt:100000}),false);
+ assert.equal(q.updateTrade({price:77000,time:100000,receivedAt:100000}),false);
+ assert.equal(q.updateMark({price:77001,time:100000,receivedAt:100000}),false);
+ const live=q.snapshot({healthy:true,state:'live'});
+ assert.equal(live.symbol,'XAUUSDT');
+ assert.equal(live.lastPrice,3000);
+ assert.equal(live.markPrice,3001);
+ assert.equal(q.snapshot({healthy:false,state:'stale'}).live,false);
+ now+=10001;
+ const stale=q.snapshot({healthy:true,state:'live'});
+ assert.equal(stale.symbol,'XAUUSDT');
+ assert.equal(stale.live,false);
+ assert.equal(stale.lastPrice,null);
+ assert.equal(stale.markPrice,null);
+});
+test('BTC default quotes reject explicitly different symbols and invalid symbol configuration',()=>{
+ const q=new BtcMarketQuote({clock:()=>100000});
+ assert.equal(q.updateTrade({symbol:'XAUUSDT',price:3000,time:100000,receivedAt:100000}),false);
+ assert.equal(q.updateMark({symbol:'XAUUSDT',price:3000,time:100000,receivedAt:100000}),false);
+ for(const symbol of ['xauusdt','XAUUSDC','XAUUSDT/other',' XAUUSDT',123,null,'USDT'])
+  assert.throws(()=>new BtcMarketQuote({symbol}),/không hợp lệ/);
+});

@@ -4,7 +4,9 @@
 import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {BrowserFutures} from './futures-browser-service.mjs';
-import {OCCSignalEngine,M15} from './occ-signal-engine.mjs';
+import {OCCSignalEngine} from './occ-signal-engine.mjs';
+import {BinanceFeed} from './server-feed.mjs';
+import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {validateLiveConfig} from './futures-sizing.mjs';
 
 const MARKET='https://fapi.binance.com';
@@ -12,12 +14,14 @@ export const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
 const MAX_ADDITIONAL_SYMBOLS=12;
 const inertVault=()=>({exists:()=>false,load:()=>null,save:()=>{},delete:()=>{}});
 export class UnifiedPortfolio{
- constructor({dataDir,btc,clock=Date.now,publicGet=null}){
+ constructor({dataDir,btc,clock=Date.now,publicGet=null,feedFactory=callbacks=>new BinanceFeed(callbacks)}){
   if(!btc||!btc.symbol||btc.symbol!=='BTCUSDT')throw Error('Canonical BTC executor required');
   this.dir=resolve(dataDir);this.file=resolve(this.dir,'unified-symbols.json');
   this.btc=btc;this.clock=clock;
   this.publicGet=publicGet||this.fetchMarket.bind(this);
   this.peers=new Map();this.engines=new Map();this.marketCache=null;this.marketAt=0;
+  this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
+  this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
   this.lastScanAt=null;this.events=[];this.configError=null;
   const saved=existsSync(this.file)?JSON.parse(readFileSync(this.file,'utf8')):{symbols:[]};
@@ -60,6 +64,67 @@ export class UnifiedPortfolio{
   this.peers.set(symbol,peer);
   return peer;
  }
+ // Public feeds run even with AUTO OFF, so enabling never starts a delayed
+ // REST warmup that absorbs the next closed candle as historical data.
+ startFeeds(){
+  this.feedsStarted=true;
+  for(const symbol of this.peers.keys())this.startFeed(symbol);
+ }
+ attachMarket(symbol,{feed,engine,quote}){
+  if(!this.get(symbol))throw Error('Unknown market symbol');
+  this.feeds.set(symbol,feed);this.engines.set(symbol,engine);this.marketQuotes.set(symbol,quote);
+ }
+ startFeed(symbol){
+  if(!this.peers.has(symbol)||this.feeds.has(symbol))return;
+  const quote=new BtcMarketQuote({symbol,clock:this.clock,maxAgeMs:5000});
+  let feed;
+  const current=()=>this.feeds.get(symbol)===feed;
+  feed=this.feedFactory({symbol,clock:this.clock,
+   onStatus:state=>{
+    if(!current())return;
+    const engine=this.engines.get(symbol);
+    if(engine){engine.setHealthy(state.state==='live');engine.setRunning(engine.ready&&state.state==='live');}
+    this.log(symbol,'FEED_STATUS',state.state+' · '+state.message);
+   },
+   onReady:data=>{
+    if(!current())return;
+    const engine=new OCCSignalEngine({symbol});
+    engine.warmup(data.h4,data.m15,data.now);
+    engine.setHealthy(false);engine.setRunning(false);this.engines.set(symbol,engine);
+    this.log(symbol,'WARMUP','Đã đồng bộ nến; chờ WebSocket trực tiếp. Không giao dịch nến lịch sử.');
+   },
+   onTrade:trade=>{if(current())quote.updateTrade(trade);},
+   onMark:mark=>{if(current())quote.updateMark(mark);},
+   onCandle:(bar,opts)=>{
+    if(!current())return;
+    const engine=this.engines.get(symbol);if(!engine?.ready)return;
+    const signal=engine.onCandle(bar,{...opts,live:opts.live===true&&feed.healthy()});
+    this.lastScanAt=this.clock();
+    if(signal){
+     const generation=feed.generation;
+     this.handleSignal(symbol,signal,
+      ()=>current()&&feed.generation===generation&&this.engines.get(symbol)===engine&&feed.healthy(),
+      ()=>quote.snapshot({healthy:feed.healthy(),state:feed.state}))
+      .catch(e=>this.log(symbol,'SIGNAL_ERROR',e.message));
+    }
+   }
+  });
+  this.feeds.set(symbol,feed);this.marketQuotes.set(symbol,quote);
+  Promise.resolve().then(()=>{if(current())return feed.connect();})
+   .catch(e=>this.log(symbol,'FEED_ERROR',e.message));
+ }
+ stopFeeds(){
+  this.feedsStarted=false;
+  const feeds=[...this.feeds.values()];this.feeds.clear();
+  for(const feed of feeds)feed.disconnect();
+  this.engines.clear();this.marketQuotes.clear();
+ }
+ marketStatus(symbol){
+  const feed=this.feeds.get(symbol),engine=this.engines.get(symbol);
+  const healthy=Boolean(feed?.healthy());
+  return {state:feed?.state||'disconnected',healthy,ready:healthy&&engine?.ready===true,
+   lastCandleTime:engine?.lastCandleTime??null};
+ }
  persist(){
   mkdirSync(this.dir,{recursive:true,mode:0o700});
   const temp=this.file+'.pending';
@@ -99,6 +164,7 @@ export class UnifiedPortfolio{
   const peer=this.createPeer(symbol);
   peer.saveConfig({...this.btc.config}); // Clone strategy settings, not trade/account state.
   this.rows.push({symbol,selected:false});this.persist();
+  if(this.feedsStarted)this.startFeed(symbol);
   this.log(symbol,'ADDED','Đã thêm coin; AUTO mặc định OFF');
   // A selected coin must be viewable before AUTO is armed. Connections here
   // perform authenticated reads only; no futures order is sent.
@@ -116,7 +182,8 @@ export class UnifiedPortfolio{
   const first=await s.inspect(),second=await s.inspect();
   if([first,second].some(a=>a.positionBTC!==0||a.openOrders!==0||a.openAlgos!==0))
    throw Error('Binance còn vị thế hoặc STOP/TP '+symbol+'; không xóa');
-  s.close();this.peers.delete(symbol);this.engines.delete(symbol);
+  s.close();const feed=this.feeds.get(symbol);this.feeds.delete(symbol);feed?.disconnect();
+  this.peers.delete(symbol);this.engines.delete(symbol);this.marketQuotes.delete(symbol);this.lastSignals.delete(symbol);
   this.rows=this.rows.filter(x=>x.symbol!==symbol);this.persist();
   this.log(symbol,'REMOVED','Đã xác minh Binance FLAT và sạch lệnh; giữ dữ liệu kiểm toán trên ổ đĩa');
   return this.status();
@@ -185,8 +252,12 @@ export class UnifiedPortfolio{
      symbol!=='BTCUSDT'&&confirmation!=='CHAP NHAN '+symbol+' FUTURES')
    throw Error('Chưa xác nhận giao dịch thật '+symbol);
   if(symbol!=='BTCUSDT')await this.connectPeers();
+  if(!this.marketStatus(symbol).ready)
+   throw Error(symbol+' chưa sẵn sàng: đợi nến và giá WebSocket đồng bộ trước khi bật AUTO');
   await this.inspectPeers(symbol);
+  if(!this.marketStatus(symbol).ready)throw Error(symbol+' mất đồng bộ thị trường; chưa bật AUTO');
   await s.arm('CHAP NHAN BTC FUTURES',marketPrice??await this.quote(symbol));
+  if(!this.marketStatus(symbol).ready){s.disarm();throw Error(symbol+' mất đồng bộ trong lúc bật AUTO');}
   this.log(symbol,'AUTO_ON','Đang theo dõi giao cắt OCC mới');
   return this.status();
  }
@@ -227,75 +298,101 @@ export class UnifiedPortfolio{
   return this.status();
  }
  async handleSignal(symbol,signal,feedHealthy,quoteProvider=null){
+  const s=this.get(symbol);if(!s||!signal)return;
+  // Capture AUTO and the feed generation at detection, not after a queue wait.
+  // An OFF -> ON cycle or reconnect must not resurrect a previously queued cross.
+  const armedAtDetection=s.armed,armEpoch=s.armEpoch;
+  const sourceFeed=this.feeds.get(symbol),generation=sourceFeed?.generation;
+  const detectedAt=this.clock();
+  const key=Number.isSafeInteger(signal.barTime)?symbol+':'+signal.barTime+':'+signal.side:null;
+  if(key&&this.seenSignals.has(key))return;
+  if(key){this.seenSignals.set(key,detectedAt);if(this.seenSignals.size>512)this.seenSignals.delete(this.seenSignals.keys().next().value);}
+  const latest={id:signal.id,barTime:signal.barTime,time:signal.time,side:signal.side,
+   candleClose:signal.candleClose,detectedAt,status:'SIGNAL_DETECTED',message:'Đã nhận nến đóng'};
+  this.lastSignals.set(symbol,latest);
+  const log=(type,message,details={})=>{
+   const previous=s.auditSignal;s.auditSignal=signal;
+   try{s.log(type,message,{side:signal.side,...details});}
+   finally{s.auditSignal=previous;}
+   latest.status=type;latest.message=message;
+  };
+  const isHealthy=()=>Boolean(typeof feedHealthy==='function'?feedHealthy():feedHealthy)&&
+   (!sourceFeed||(this.feeds.get(symbol)===sourceFeed&&sourceFeed.generation===generation&&sourceFeed.healthy()));
+  const blocked=()=>{
+   const age=this.clock()-Number(signal.time);
+   return !armedAtDetection||!s.armed?'AUTO OFF':s.armEpoch!==armEpoch?'AUTO đã đổi trạng thái sau tín hiệu':
+    s.halted?'Khóa an toàn':!isHealthy()?'Feed không khỏe':!signal.eligible?'Engine chưa đủ điều kiện':
+    signal.symbol&&signal.symbol!==symbol?'Sai mã tín hiệu':
+    !Number.isFinite(age)||age< -5000?'Thời gian tín hiệu không hợp lệ':
+    age>120000?'Tín hiệu quá 120 giây':null;
+  };
+  log('SIGNAL_DETECTED','OCC M15 '+signal.side+' · nến đóng '+signal.candleClose,
+   {triggerPrice:signal.triggerPrice,candleClose:signal.candleClose,signalDelayMs:detectedAt-Number(signal.time)});
+  const initialReason=blocked();
+  if(initialReason){log('SIGNAL_SKIPPED',initialReason,{reason:initialReason});return;}
+  log('SIGNAL_QUEUED','Đợi lượt xử lý; kiểm tra lại dữ liệu và AUTO trước khi gửi');
   return this.serial(async()=>{
-   const s=this.get(symbol);if(!s||!signal)return;
-   s.auditSignal=signal;
+   let reason=blocked();
+   if(reason){log('SIGNAL_SKIPPED',reason,{reason});return;}
+   const previous=s.auditSignal;s.auditSignal=signal;
    try{
-    s.log('SIGNAL_DETECTED','OCC M15 '+signal.side+' · nến đóng '+signal.candleClose,{side:signal.side,triggerPrice:signal.triggerPrice,candleClose:signal.candleClose});
-    const reason=!s.armed?'AUTO OFF':s.halted?'Khóa an toàn':!feedHealthy?'Feed không khỏe':!signal.eligible?'Engine chưa đủ điều kiện':this.clock()-Number(signal.time)>120000?'Tín hiệu quá 120 giây':null;
-    if(reason){s.log('SIGNAL_SKIPPED',reason,{side:signal.side,reason});return;}
-    try{await this.inspectPeers(symbol);}catch(e){s.log('SIGNAL_SKIPPED','Kiểm tra liên mã: '+e.message);throw e;}
-    return await s.signal(signal,feedHealthy,quoteProvider);
-   }finally{s.auditSignal=null;}
+    await this.inspectPeers(symbol);
+    reason=blocked()||(s.busy?'Đang xử lý thao tác khác trên mã':null);
+    if(reason){log('SIGNAL_SKIPPED',reason,{reason});return;}
+    latest.queueWaitMs=this.clock()-detectedAt;
+    log('SIGNAL_DISPATCH','Kiểm tra và gửi theo chế độ '+s.config.entryMode,{queueWaitMs:latest.queueWaitMs});
+    const result=await s.signal(signal,isHealthy(),quoteProvider,()=>{
+     const reason=blocked();if(reason)throw Error(reason);
+    });
+    const event=s.events.findLast(e=>e.signalId===signal.id&&e.type!=='SIGNAL_DISPATCH');
+    if(event){latest.status=event.type;latest.message=event.message;}
+    return result;
+   }catch(e){log('SIGNAL_ERROR',e.message,{reason:e.message});throw e;}
+   finally{s.auditSignal=previous;}
   });
  }
- async warmup(symbol){
-  const [h4,m15]=await Promise.all([
-   this.publicGet('/fapi/v1/klines',{symbol,interval:'4h',limit:36}),
-   this.publicGet('/fapi/v1/klines',{symbol,interval:'15m',limit:50})
-  ]);
-  const engine=new OCCSignalEngine({symbol});
-  engine.warmup(h4,m15,this.clock());engine.setHealthy(true);engine.setRunning(true);
-  this.engines.set(symbol,engine);
+ runMaintenance(symbol,method){
+  if(!['monitor','pollLimit'].includes(method))throw Error('Unsupported maintenance operation');
+  const key=symbol+':'+method;
+  if(this.maintenance.has(key))return this.maintenance.get(key);
+  // Only one session operation is queued at a time. Account/history refresh
+  // stays outside this lock; a 12-symbol sweep cannot sit ahead of a signal.
+  const task=this.serial(async()=>{const s=this.get(symbol);if(s?.api)return s[method]();});
+  this.maintenance.set(key,task);
+  const clear=()=>{if(this.maintenance.get(key)===task)this.maintenance.delete(key);};
+  task.then(clear,clear);
+  return task;
  }
- async tick(){
-  if(this.scanning||this.busy)return;
-  this.scanning=true;this.lastScanAt=this.clock();
-  try{
-   for(const [symbol,s] of this.peers){
-    if(!s.armed||s.halted)continue;
-    try{
-     let engine=this.engines.get(symbol);
-     if(!engine){await this.warmup(symbol);this.log(symbol,'WARMUP','Đồng bộ nến lịch sử; không giao dịch tín hiệu cũ');continue;}
-     const now=this.clock();
-     const bars=await this.publicGet('/fapi/v1/klines',{symbol,interval:'15m',limit:5});
-     const recent=bars.filter(b=>Number(b?.[6])<now&&Number(b[0])>engine.lastCandleTime)
-      .sort((a,b)=>Number(a[0])-Number(b[0]));
-     if(recent.length>1||(recent.length===1&&Number(recent[0][0])!==engine.lastCandleTime+M15)){
-      this.engines.delete(symbol);this.log(symbol,'RESYNC','Bỏ tín hiệu quá khứ sau khi mất nến');continue;
-     }
-     if(recent.length===1){
-      const signal=engine.onCandle(recent[0],{live:true,observedAt:now});
-      if(signal)await this.handleSignal(symbol,signal,true);
-     }
-    }catch(e){this.engines.delete(symbol);this.log(symbol,'SCAN_ERROR',e.message);}
-   }
-  }finally{this.scanning=false;}
+ async pollLimits(){
+  for(const [symbol,s] of this.sessions())if(s.api&&s.pendingLimit)
+   await this.runMaintenance(symbol,'pollLimit').catch(e=>this.log(symbol,'LIMIT_ERROR',e.message));
  }
  async monitor(){
   if(this.monitoring)return;
   this.monitoring=true;
   try{
-   for(const [symbol,s] of this.peers){
+   for(const [symbol,s] of this.sessions()){
     if(!s.api)continue;
-    await s.monitor().catch(e=>this.log(symbol,'MONITOR_ERROR',e.message));
-    await s.pollLimit().catch(e=>this.log(symbol,'LIMIT_ERROR',e.message));
-    await s.refreshAccountOverview().catch(e=>this.log(symbol,'ACCOUNT_ERROR',e.message));
+    if(s.activeProtection)await this.runMaintenance(symbol,'monitor').catch(e=>this.log(symbol,'MONITOR_ERROR',e.message));
+    if(symbol!=='BTCUSDT')await s.refreshAccountOverview().catch(e=>this.log(symbol,'ACCOUNT_ERROR',e.message));
    }
   }finally{this.monitoring=false;}
  }
- async detach(){
+ async detach({stopMarket=false}={}){
   const blocked=[...this.peers.values()].filter(s=>s.pendingLimit);
   if(blocked.length)throw Error('Có LIMIT chưa đối soát: '+blocked.map(x=>x.symbol).join(', '));
+  if(stopMarket)this.stopFeeds();
   for(const s of this.peers.values()){s.disarm();s.close();}
-  this.engines.clear();
  }
  status(){
   const rows=[{symbol:'BTCUSDT',selected:this.btcSelected},...this.rows].map(row=>{
    const s=this.get(row.symbol);const snapshot=s.snapshot();
+   const signal=this.lastSignals.get(row.symbol);
+   const event=signal?.id?s.events.findLast(e=>e.signalId===signal.id):null;
    return {symbol:row.symbol,selected:row.selected,
     armed:s.armed,connected:snapshot.connected,halted:s.halted,busy:s.busy,
-    error:s.error,config:s.config,
+    error:s.error,config:s.config,market:this.marketStatus(row.symbol),
+    lastSignal:signal?{...signal,...(event?{status:event.type,message:event.message}:{})}:null,
     pendingLimit:snapshot.pendingLimit,protectedPosition:snapshot.protectedPosition,
     canResumeManaged:snapshot.canResumeManaged,account:s.account?{
      positionQty:s.account.positionBTC,entryPrice:s.account.entryPrice,

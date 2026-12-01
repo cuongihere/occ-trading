@@ -27,7 +27,7 @@ export async function readVerifiedLimit(s,p){
   {symbol:s.symbol,orderId:p.orderId}),p);
 }
 export function installLimitEntry(BrowserFutures){
- BrowserFutures.prototype.submitLimit=async function(signal,account,marketPrice){
+ BrowserFutures.prototype.submitLimit=async function(signal,account,marketPrice,dispatchGuard=null){
   this.limitSubmissionStarted=false;
   const c=this.config,side=signal.side;
   if(this.pendingLimit||this.activeProtection||this.halted||!this.armed)
@@ -64,6 +64,7 @@ export function installLimitEntry(BrowserFutures){
    orderId:null,startedAt:now,expiresAt:now+c.limitWaitSeconds*1000,goodTillDate,
    stepSize:Number(lot.stepSize),tickSize:tick};
   // From this durable checkpoint onwards a Binance order may have been sent.
+  if(typeof dispatchGuard==='function')dispatchGuard();
   this.limitSubmissionStarted=true;
   this.saveIntent({phase:'LIMIT_SENDING',...p});
   this.log('LIMIT_SENDING','Gửi LIMIT '+side+' @'+price,{side,orderType:'LIMIT',quantity:plan.qtyBTC,price,clientId,expiresAt:p.expiresAt});
