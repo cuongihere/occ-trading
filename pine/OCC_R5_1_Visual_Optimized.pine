@@ -1,0 +1,701 @@
+//@version=5
+// Performance patch: style archived labels once; refresh live drawings only when needed.
+// OCC formulas, HTF lookahead, order rules and input defaults match the supplied source.
+strategy(title="OCC Strategy R5.1 V3 Match + V5 Visual TP/SL Optimized",
+     shorttitle="OCC R5.1 V3 Match + V5 Visual Opt",
+     overlay=true,
+     pyramiding=0,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=10,
+     calc_on_every_tick=false,
+     max_lines_count=500,
+     max_labels_count=500,
+     max_boxes_count=500)
+
+//──────────────────────────────────────────────────────────────────────────────
+// INPUTS
+//──────────────────────────────────────────────────────────────────────────────
+groupOcc   = "OCC Core"
+groupExit  = "Exit"
+groupVis   = "Visual"
+groupColor = "Colors"
+
+htfFixed    = input.string("OFF", "Fixed HTF", options=["OFF", "H1", "H2", "H4", "H6", "H8", "H12", "D1"], group=groupOcc)
+basisType   = input.string("SMMA", "MA Type", options=["SMA", "EMA", "DEMA", "TEMA", "WMA", "VWMA", "SMMA", "HullMA", "LSMA", "ALMA", "SSMA", "TMA"], group=groupOcc)
+basisLen    = input.int(8,      "MA Period", minval=1, group=groupOcc)
+offsetSigma = input.int(6,      "Offset for LSMA / Sigma for ALMA", minval=0, group=groupOcc)
+offsetALMA  = input.float(0.85, "Offset for ALMA", minval=0.0, step=0.01, group=groupOcc)
+scolor      = input.bool(false, "Show coloured Bars to indicate Trend?", group=groupOcc)
+delayOffset = input.int(0,      "Delay Open/Close MA (Forces Non-Repainting)", minval=0, step=1, group=groupOcc)
+tradeType   = input.string("BOTH", "What trades should be taken", options=["LONG", "SHORT", "BOTH", "NONE"], group=groupOcc)
+
+exitMode        = input.string("Classic v3", "Exit Mode", options=["Classic v3", "Multi TP v5"], group=groupExit)
+classicSlPoints = input.int(0, "Classic v3 Stop Loss Points", minval=0, group=groupExit)
+classicTpPoints = input.int(0, "Classic v3 Target Profit Points", minval=0, group=groupExit)
+
+slPercent = input.float(1.0, "Multi TP v5: SL % of Entry Price", minval=0.0, step=0.1, group=groupExit)
+tpMode    = input.string("Percent", "Multi TP v5: TP Mode", options=["Percent", "Points"], group=groupExit)
+tp1Val    = input.float(1.0, "Multi TP v5: TP1", minval=0.0, step=0.1, group=groupExit)
+tp2Val    = input.float(2.0, "Multi TP v5: TP2", minval=0.0, step=0.1, group=groupExit)
+tp3Val    = input.float(3.0, "Multi TP v5: TP3", minval=0.0, step=0.1, group=groupExit)
+tp1Qty    = input.float(33.0, "Multi TP v5: TP1 Qty %", minval=0.0, maxval=100.0, step=1.0, group=groupExit)
+tp2Qty    = input.float(33.0, "Multi TP v5: TP2 Qty %", minval=0.0, maxval=100.0, step=1.0, group=groupExit)
+tp3Qty    = math.max(0.0, 100.0 - tp1Qty - tp2Qty)
+
+ebar       = input.int(10000, "Number of Bars for Back Testing", minval=0, group=groupExit)
+dummy      = input.bool(false, "- SET to ZERO for Daily or Longer Timeframes", group=groupExit)
+
+showLevels          = input.bool(true,  "Show current trade levels", group=groupVis)
+showHistoryLevels   = input.bool(true,  "Show historical result only", group=groupVis)
+maxHistoryTrades    = input.int(30,     "Max historical trades kept", minval=1, maxval=100, group=groupVis)
+showSignalMarkers   = input.bool(true,  "Show LONG / SHORT markers", group=groupVis)
+showCrossMarkers   = input.bool(true,  "Show OCC cross markers", group=groupVis)
+lineWidth           = input.int(2,      "Line Width", minval=1, maxval=4, group=groupVis)
+showHistoryLabels   = input.bool(true,  "Show history labels", group=groupVis)
+historyLabelSize    = input.string("Small", "History Label Size", options=["Tiny", "Small", "Normal"], group=groupVis)
+historyLabelOffset  = input.int(1,      "History Label Offset Bars", minval=-10, maxval=20, group=groupVis)
+showTradeBoxes      = input.bool(true,  "Show current trade risk/reward boxes", group=groupVis)
+showHistoryTradeBg  = input.bool(true,  "Show historical trade background", group=groupVis)
+
+occBullColor      = input.color(color.green, "OCC Bull Color", group=groupColor)
+occBearColor      = input.color(color.red,   "OCC Bear Color", group=groupColor)
+occCloseLineColor = input.color(#00E5FF, "OCC Close Line Color", group=groupColor)
+occOpenLineColor  = input.color(#FFB300, "OCC Open Line Color", group=groupColor)
+crossUpColor      = input.color(#00E676, "Cross Up Marker Color", group=groupColor)
+crossDownColor    = input.color(#FF3D71, "Cross Down Marker Color", group=groupColor)
+entryColor      = input.color(#40C4FF, "Entry Color", group=groupColor)
+tp1Color        = input.color(#00E676, "TP1 Color", group=groupColor)
+tp2Color        = input.color(#69F0AE, "TP2 Color", group=groupColor)
+tp3Color        = input.color(#B2FF59, "TP3 Color", group=groupColor)
+slColor         = input.color(#FF5252, "SL Color", group=groupColor)
+longMarkerColor = input.color(#00E676, "LONG Marker Color", group=groupColor)
+shortMarkerColor= input.color(#FF5252, "SHORT Marker Color", group=groupColor)
+
+rewardBoxColor  = input.color(color.new(color.green, 0),   "Reward Box Color", group=groupColor)
+riskBoxColor    = input.color(color.new(color.red, 0),     "Risk Box Color", group=groupColor)
+rewardBoxTransp = input.int(88, "Reward Box Transparency", minval=0, maxval=100, group=groupColor)
+riskBoxTransp   = input.int(88, "Risk Box Transparency", minval=0, maxval=100, group=groupColor)
+
+//──────────────────────────────────────────────────────────────────────────────
+// CONSTANTS
+//──────────────────────────────────────────────────────────────────────────────
+green100 = #008000FF
+lime100  = #00FF00FF
+red100   = #FF0000FF
+
+K_ENTRY = 0
+K_TP1   = 1
+K_TP2   = 2
+K_TP3   = 3
+K_SL    = 4
+
+//──────────────────────────────────────────────────────────────────────────────
+// FUNCTIONS
+//──────────────────────────────────────────────────────────────────────────────
+variant(_type, _src, _len, _offSig, _offALMA) =>
+    v1 = ta.sma(_src, _len)
+    v2 = ta.ema(_src, _len)
+    v3 = 2.0 * v2 - ta.ema(v2, _len)
+    v4 = 3.0 * (v2 - ta.ema(v2, _len)) + ta.ema(ta.ema(v2, _len), _len)
+    v5 = ta.wma(_src, _len)
+    v6 = ta.vwma(_src, _len)
+    v7 = 0.0
+    v7 := na(v7[1]) ? ta.sma(_src, _len) : (v7[1] * (_len - 1) + _src) / _len
+    halfLen = math.max(1, int(math.floor(_len / 2.0)))
+    sqrtLen = math.max(1, int(math.round(math.sqrt(_len))))
+    v8 = ta.wma(2.0 * ta.wma(_src, halfLen) - ta.wma(_src, _len), sqrtLen)
+    v9 = ta.linreg(_src, _len, _offSig)
+    v10 = ta.alma(_src, _len, _offALMA, _offSig)
+    v11 = ta.sma(v1, _len)
+    a1 = math.exp(-1.414 * 3.14159 / _len)
+    b1 = 2.0 * a1 * math.cos(1.414 * 3.14159 / _len)
+    c2 = b1
+    c3 = (-a1) * a1
+    c1 = 1.0 - c2 - c3
+    v12 = 0.0
+    v12 := c1 * (_src + nz(_src[1])) / 2.0 + c2 * nz(v12[1]) + c3 * nz(v12[2])
+    _type == "EMA" ? v2 :
+     _type == "DEMA" ? v3 :
+     _type == "TEMA" ? v4 :
+     _type == "WMA" ? v5 :
+     _type == "VWMA" ? v6 :
+     _type == "SMMA" ? v7 :
+     _type == "HullMA" ? v8 :
+     _type == "LSMA" ? v9 :
+     _type == "ALMA" ? v10 :
+     _type == "TMA" ? v11 :
+     _type == "SSMA" ? v12 : v1
+
+f_fixed_htf_res(_tf) =>
+    _tf == "H1"  ? "60"  :
+     _tf == "H2"  ? "120" :
+     _tf == "H4"  ? "240" :
+     _tf == "H6"  ? "360" :
+     _tf == "H8"  ? "480" :
+     _tf == "H12" ? "720" :
+     _tf == "D1"  ? "1D"  : ""
+
+resoFixed(_exp, _fixedTf) =>
+    _fixedTf == "OFF" ? _exp : request.security(syminfo.tickerid, f_fixed_htf_res(_fixedTf), _exp, gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+
+priceFromMode(_entry, _val, _isLong, _mode) =>
+    _mode == "Percent" ?
+         (_isLong ? _entry * (1.0 + _val / 100.0) : _entry * (1.0 - _val / 100.0)) :
+         (_isLong ? _entry + _val : _entry - _val)
+
+fLineColor(_kind) =>
+    _kind == K_TP1 ? tp1Color :_kind == K_TP2 ? tp2Color : _kind == K_TP3 ? tp3Color :_kind == K_SL  ? slColor  : entryColor
+
+fTextColor(_kind) =>
+    _kind == K_TP2 or _kind == K_SL ? color.white : color.rgb(230, 255, 10)
+
+fLabelSize(_s) =>
+    _s == "Tiny" ? size.tiny : _s == "Small" ? size.small : size.normal
+
+//──────────────────────────────────────────────────────────────────────────────
+// OCC SERIES
+//──────────────────────────────────────────────────────────────────────────────
+closeSeries    = variant(basisType, close[delayOffset], basisLen, offsetSigma, offsetALMA)
+openSeries     = variant(basisType, open[delayOffset], basisLen, offsetSigma, offsetALMA)
+closeSeriesAlt = resoFixed(closeSeries, htfFixed)
+openSeriesAlt  = resoFixed(openSeries, htfFixed)
+
+//──────────────────────────────────────────────────────────────────────────────
+// PLOTTING: GIỮ KIỂU V3
+//──────────────────────────────────────────────────────────────────────────────
+trendColour = closeSeriesAlt > openSeriesAlt ? occBullColor : occBearColor
+bcolour     = closeSeries > openSeriesAlt ? lime100 : red100
+
+barcolor(scolor ? bcolour : na, title="Bar Colours")
+pClose = plot(closeSeriesAlt, title="Close Series", color=occCloseLineColor, linewidth=lineWidth, style=plot.style_line)
+pOpen  = plot(openSeriesAlt,  title="Open Series",  color=occOpenLineColor, linewidth=lineWidth, style=plot.style_line)
+fill(pClose, pOpen, color=color.new(trendColour, 80))
+
+//──────────────────────────────────────────────────────────────────────────────
+// SIGNALS
+//──────────────────────────────────────────────────────────────────────────────
+xlong     = ta.crossover(closeSeriesAlt, openSeriesAlt)
+xshort    = ta.crossunder(closeSeriesAlt, openSeriesAlt)
+longCond  = xlong
+shortCond = xshort
+
+plotshape(showSignalMarkers and xlong,  title="Long Marker",  text="L", style=shape.labelup,   location=location.belowbar, color=longMarkerColor,  textcolor=color.white, size=size.small)
+plotshape(showSignalMarkers and xshort, title="Short Marker", text="S", style=shape.labeldown, location=location.abovebar, color=shortMarkerColor, textcolor=color.white, size=size.small)
+
+crossPrice = (closeSeriesAlt + openSeriesAlt) / 2.0
+plotshape(showCrossMarkers and xlong  ? crossPrice : na, title="Cross Up",   style=shape.circle, location=location.absolute, color=crossUpColor,   size=size.small)
+plotshape(showCrossMarkers and xshort ? crossPrice : na, title="Cross Down", style=shape.circle, location=location.absolute, color=crossDownColor, size=size.small)
+
+alertcondition(xlong, title="OCC Long", message="OCC Long Signal")
+alertcondition(xshort, title="OCC Short", message="OCC Short Signal")
+
+//──────────────────────────────────────────────────────────────────────────────
+// BAR LIMITING: GIỮ KIỂU V3
+//──────────────────────────────────────────────────────────────────────────────
+tdays = (timenow - time) / 60000.0
+tdays := timeframe.ismonthly ? tdays / 1440.0 / 5.0 / 4.3 / timeframe.multiplier :
+         timeframe.isweekly  ? tdays / 1440.0 / 5.0 / timeframe.multiplier :
+         timeframe.isdaily   ? tdays / 1440.0 / timeframe.multiplier :
+         tdays / timeframe.multiplier
+
+inRange = (ebar == 0 or tdays <= ebar)
+
+//──────────────────────────────────────────────────────────────────────────────
+// ENTRIES / CLOSES: GIỮ KIỂU V3
+//──────────────────────────────────────────────────────────────────────────────
+if inRange and tradeType != "NONE"
+    strategy.entry("long", strategy.long,  when=longCond  and tradeType != "SHORT")
+    strategy.entry("short", strategy.short, when=shortCond and tradeType != "LONG")
+    strategy.close("long",  when=shortCond and tradeType == "LONG")
+    strategy.close("short", when=longCond  and tradeType == "SHORT")
+
+//──────────────────────────────────────────────────────────────────────────────
+// POSITION / LEVEL CALCS
+//──────────────────────────────────────────────────────────────────────────────
+inLong  = strategy.position_size > 0
+inShort = strategy.position_size < 0
+entryPx = strategy.position_avg_price
+
+classicLongSL  = inLong  and classicSlPoints > 0 ? entryPx - classicSlPoints * syminfo.mintick : na
+classicShortSL = inShort and classicSlPoints > 0 ? entryPx + classicSlPoints * syminfo.mintick : na
+classicLongTP1 = inLong  and classicTpPoints > 0 ? entryPx + classicTpPoints * syminfo.mintick : na
+classicShortTP1= inShort and classicTpPoints > 0 ? entryPx - classicTpPoints * syminfo.mintick : na
+
+multiLongSL  = inLong  and slPercent > 0 ? entryPx * (1.0 - slPercent / 100.0) : na
+multiShortSL = inShort and slPercent > 0 ? entryPx * (1.0 + slPercent / 100.0) : na
+
+multiLongTP1  = inLong  and tp1Val > 0 ? priceFromMode(entryPx, tp1Val, true,  tpMode) : na
+multiLongTP2  = inLong  and tp2Val > 0 ? priceFromMode(entryPx, tp2Val, true,  tpMode) : na
+multiLongTP3  = inLong  and tp3Val > 0 ? priceFromMode(entryPx, tp3Val, true,  tpMode) : na
+multiShortTP1 = inShort and tp1Val > 0 ? priceFromMode(entryPx, tp1Val, false, tpMode) : na
+multiShortTP2 = inShort and tp2Val > 0 ? priceFromMode(entryPx, tp2Val, false, tpMode) : na
+multiShortTP3 = inShort and tp3Val > 0 ? priceFromMode(entryPx, tp3Val, false, tpMode) : na
+
+curSL  = exitMode == "Classic v3" ? (inLong ? classicLongSL : inShort ? classicShortSL : na) : (inLong ? multiLongSL : inShort ? multiShortSL : na)
+curTP1 = exitMode == "Classic v3" ? (inLong ? classicLongTP1 : inShort ? classicShortTP1 : na) : (inLong ? multiLongTP1 : inShort ? multiShortTP1 : na)
+curTP2 = exitMode == "Classic v3" ? na : (inLong ? multiLongTP2 : inShort ? multiShortTP2 : na)
+curTP3 = exitMode == "Classic v3" ? na : (inLong ? multiLongTP3 : inShort ? multiShortTP3 : na)
+
+curReward = inLong  ? (not na(curTP3) ? curTP3 : not na(curTP2) ? curTP2 : curTP1) : inShort ? (not na(curTP3) ? curTP3 : not na(curTP2) ? curTP2 : curTP1) : na
+
+//──────────────────────────────────────────────────────────────────────────────
+// EXITS
+//──────────────────────────────────────────────────────────────────────────────
+if inRange and tradeType != "NONE"
+    if exitMode == "Classic v3"
+        TP = classicTpPoints > 0 ? classicTpPoints : na
+        SL = classicSlPoints > 0 ? classicSlPoints : na
+        strategy.exit("XL", from_entry="long",  profit=TP, loss=SL)
+        strategy.exit("XS", from_entry="short", profit=TP, loss=SL)
+    else
+        useL1 = tp1Qty > 0 and (not na(multiLongTP1) or not na(multiLongSL))
+        useL2 = tp2Qty > 0 and (not na(multiLongTP2) or not na(multiLongSL))
+        useL3 = tp3Qty > 0 and (not na(multiLongTP3) or not na(multiLongSL))
+        useS1 = tp1Qty > 0 and (not na(multiShortTP1) or not na(multiShortSL))
+        useS2 = tp2Qty > 0 and (not na(multiShortTP2) or not na(multiShortSL))
+        useS3 = tp3Qty > 0 and (not na(multiShortTP3) or not na(multiShortSL))
+
+        if useL1
+            strategy.exit("L-TP1", from_entry="long",  qty_percent=tp1Qty, limit=multiLongTP1,  stop=multiLongSL)
+        if useL2
+            strategy.exit("L-TP2", from_entry="long",  qty_percent=tp2Qty, limit=multiLongTP2,  stop=multiLongSL)
+        if useL3
+            strategy.exit("L-TP3", from_entry="long",  qty_percent=tp3Qty, limit=multiLongTP3,  stop=multiLongSL)
+
+        if useS1
+            strategy.exit("S-TP1", from_entry="short", qty_percent=tp1Qty, limit=multiShortTP1, stop=multiShortSL)
+        if useS2
+            strategy.exit("S-TP2", from_entry="short", qty_percent=tp2Qty, limit=multiShortTP2, stop=multiShortSL)
+        if useS3
+            strategy.exit("S-TP3", from_entry="short", qty_percent=tp3Qty, limit=multiShortTP3, stop=multiShortSL)
+
+//──────────────────────────────────────────────────────────────────────────────
+// LIVE VISUAL OBJECTS
+//──────────────────────────────────────────────────────────────────────────────
+var int tradeStartBar = na
+var int liveResultKind = na
+
+var line  lnEntry = na
+var line  lnTP1   = na
+var line  lnTP2   = na
+var line  lnTP3   = na
+var line  lnSL    = na
+
+var label lbEntry = na
+var label lbTP1   = na
+var label lbTP2   = na
+var label lbTP3   = na
+var label lbSL    = na
+
+var box bxReward = na
+var box bxRisk   = na
+
+//──────────────────────────────────────────────────────────────────────────────
+// HISTORY STORAGE
+//──────────────────────────────────────────────────────────────────────────────
+var line[]  histLines     = array.new_line()
+var label[] histLabels    = array.new_label()
+var box[]   histBoxes     = array.new_box()
+
+historyLineLimit  = maxHistoryTrades * 4
+historyLabelLimit = maxHistoryTrades * 4
+historyBoxLimit   = maxHistoryTrades * 2
+
+//──────────────────────────────────────────────────────────────────────────────
+// STATE
+//──────────────────────────────────────────────────────────────────────────────
+newLong  = strategy.position_size > 0 and strategy.position_size[1] <= 0
+newShort = strategy.position_size < 0 and strategy.position_size[1] >= 0
+newPos   = newLong or newShort
+flatNow  = strategy.position_size == 0 and strategy.position_size[1] != 0
+
+//──────────────────────────────────────────────────────────────────────────────
+// TRACK RESULT OF CURRENT TRADE
+//──────────────────────────────────────────────────────────────────────────────
+if strategy.position_size != 0 and not newPos
+    if inLong
+        if not na(curTP1) and high >= curTP1
+            liveResultKind := K_TP1
+        if not na(curTP2) and high >= curTP2
+            liveResultKind := K_TP2
+        if not na(curTP3) and high >= curTP3
+            liveResultKind := K_TP3
+        if not na(curSL) and low <= curSL
+            liveResultKind := K_SL
+    if inShort
+        if not na(curTP1) and low <= curTP1
+            liveResultKind := K_TP1
+        if not na(curTP2) and low <= curTP2
+            liveResultKind := K_TP2
+        if not na(curTP3) and low <= curTP3
+            liveResultKind := K_TP3
+        if not na(curSL) and high >= curSL
+            liveResultKind := K_SL
+
+histResolvedKind = liveResultKind
+
+if (flatNow or newPos) and na(histResolvedKind)
+    prevWasLong  = strategy.position_size[1] > 0
+    prevWasShort = strategy.position_size[1] < 0
+
+    prevSL  = curSL[1]
+    prevTP1 = curTP1[1]
+    prevTP2 = curTP2[1]
+    prevTP3 = curTP3[1]
+
+    if prevWasLong
+        if not na(prevSL) and low <= prevSL
+            histResolvedKind := K_SL
+        else if not na(prevTP3) and high >= prevTP3
+            histResolvedKind := K_TP3
+        else if not na(prevTP2) and high >= prevTP2
+            histResolvedKind := K_TP2
+        else if not na(prevTP1) and high >= prevTP1
+            histResolvedKind := K_TP1
+
+    if prevWasShort
+        if not na(prevSL) and high >= prevSL
+            histResolvedKind := K_SL
+        else if not na(prevTP3) and low <= prevTP3
+            histResolvedKind := K_TP3
+        else if not na(prevTP2) and low <= prevTP2
+            histResolvedKind := K_TP2
+        else if not na(prevTP1) and low <= prevTP1
+            histResolvedKind := K_TP1
+
+//──────────────────────────────────────────────────────────────────────────────
+// CLEAR HISTORY IF DISABLED
+//──────────────────────────────────────────────────────────────────────────────
+if not showHistoryLevels
+    if array.size(histLines) > 0
+        for i = 0 to array.size(histLines) - 1
+            line.delete(array.get(histLines, i))
+    if array.size(histLabels) > 0
+        for i = 0 to array.size(histLabels) - 1
+            label.delete(array.get(histLabels, i))
+    if array.size(histBoxes) > 0
+        for i = 0 to array.size(histBoxes) - 1
+            box.delete(array.get(histBoxes, i))
+    array.clear(histLines)
+    array.clear(histLabels)
+    array.clear(histBoxes)
+
+//──────────────────────────────────────────────────────────────────────────────
+// FREEZE LIVE OBJECTS TO EXIT BAR
+//──────────────────────────────────────────────────────────────────────────────
+if flatNow or newPos
+    if not na(lnEntry)
+        line.set_x2(lnEntry, bar_index)
+    if not na(lnTP1)
+        line.set_x2(lnTP1, bar_index)
+    if not na(lnTP2)
+        line.set_x2(lnTP2, bar_index)
+    if not na(lnTP3)
+        line.set_x2(lnTP3, bar_index)
+    if not na(lnSL)
+        line.set_x2(lnSL, bar_index)
+
+    if not na(lbEntry)
+        label.set_x(lbEntry, bar_index + historyLabelOffset)
+    if not na(lbTP1)
+        label.set_x(lbTP1, bar_index + historyLabelOffset)
+    if not na(lbTP2)
+        label.set_x(lbTP2, bar_index + historyLabelOffset)
+    if not na(lbTP3)
+        label.set_x(lbTP3, bar_index + historyLabelOffset)
+    if not na(lbSL)
+        label.set_x(lbSL, bar_index + historyLabelOffset)
+
+    if not na(bxReward)
+        box.set_right(bxReward, bar_index)
+    if not na(bxRisk)
+        box.set_right(bxRisk, bar_index)
+
+//──────────────────────────────────────────────────────────────────────────────
+// ARCHIVE HISTORY
+//──────────────────────────────────────────────────────────────────────────────
+archiveHistory = showHistoryLevels and (flatNow or newPos)
+
+if flatNow or newPos or not showLevels
+    int histArchivedKind = na
+    float histArchivedPrice = na
+    float histEntryPrice = not na(lnEntry) ? line.get_y1(lnEntry) : na
+    float histSLPrice    = not na(lnSL)    ? line.get_y1(lnSL)    : na
+
+    if archiveHistory
+        if not na(lnEntry)
+            array.push(histLines, lnEntry)
+            lnEntry := na
+        if showHistoryLabels and not na(lbEntry)
+            label.set_textcolor(lbEntry, fTextColor(K_ENTRY))
+            array.push(histLabels, lbEntry)
+            lbEntry := na
+
+        if not na(lnSL)
+            array.push(histLines, lnSL)
+            lnSL := na
+        if showHistoryLabels and not na(lbSL)
+            label.set_textcolor(lbSL, fTextColor(K_SL))
+            array.push(histLabels, lbSL)
+            lbSL := na
+
+        if histResolvedKind == K_TP1 and not na(lnTP1)
+            histArchivedKind := K_TP1
+            histArchivedPrice := line.get_y1(lnTP1)
+            array.push(histLines, lnTP1)
+            lnTP1 := na
+            if showHistoryLabels and not na(lbTP1)
+                label.set_textcolor(lbTP1, fTextColor(K_TP1))
+                array.push(histLabels, lbTP1)
+                lbTP1 := na
+
+        if histResolvedKind == K_TP2 and not na(lnTP2)
+            histArchivedKind := K_TP2
+            histArchivedPrice := line.get_y1(lnTP2)
+            array.push(histLines, lnTP2)
+            lnTP2 := na
+            if showHistoryLabels and not na(lbTP2)
+                label.set_textcolor(lbTP2, fTextColor(K_TP2))
+                array.push(histLabels, lbTP2)
+                lbTP2 := na
+
+        if histResolvedKind == K_TP3 and not na(lnTP3)
+            histArchivedKind := K_TP3
+            histArchivedPrice := line.get_y1(lnTP3)
+            array.push(histLines, lnTP3)
+            lnTP3 := na
+            if showHistoryLabels and not na(lbTP3)
+                label.set_textcolor(lbTP3, fTextColor(K_TP3))
+                array.push(histLabels, lbTP3)
+                lbTP3 := na
+
+        if showHistoryTradeBg and not na(histEntryPrice) and not na(histSLPrice) and not na(tradeStartBar)
+            histRiskBox = box.new(left=tradeStartBar, top=math.max(histEntryPrice, histSLPrice), right=bar_index, bottom=math.min(histEntryPrice, histSLPrice), border_color=color.new(riskBoxColor, 0), bgcolor=color.new(riskBoxColor, riskBoxTransp))
+            array.push(histBoxes, histRiskBox)
+
+        if showHistoryTradeBg and not na(histEntryPrice) and not na(histArchivedPrice) and histArchivedKind != K_SL and not na(tradeStartBar)
+            histRewardBox = box.new(left=tradeStartBar, top=math.max(histEntryPrice, histArchivedPrice), right=bar_index, bottom=math.min(histEntryPrice, histArchivedPrice), border_color=color.new(rewardBoxColor, 0), bgcolor=color.new(rewardBoxColor, rewardBoxTransp))
+            array.push(histBoxes, histRewardBox)
+
+    if not na(lnEntry)
+        line.delete(lnEntry)
+        lnEntry := na
+    if not na(lnTP1)
+        line.delete(lnTP1)
+        lnTP1 := na
+    if not na(lnTP2)
+        line.delete(lnTP2)
+        lnTP2 := na
+    if not na(lnTP3)
+        line.delete(lnTP3)
+        lnTP3 := na
+    if not na(lnSL)
+        line.delete(lnSL)
+        lnSL := na
+
+    if not na(lbEntry)
+        label.delete(lbEntry)
+        lbEntry := na
+    if not na(lbTP1)
+        label.delete(lbTP1)
+        lbTP1 := na
+    if not na(lbTP2)
+        label.delete(lbTP2)
+        lbTP2 := na
+    if not na(lbTP3)
+        label.delete(lbTP3)
+        lbTP3 := na
+    if not na(lbSL)
+        label.delete(lbSL)
+        lbSL := na
+
+    if not na(bxReward)
+        box.delete(bxReward)
+        bxReward := na
+    if not na(bxRisk)
+        box.delete(bxRisk)
+        bxRisk := na
+
+    if flatNow or newPos
+        liveResultKind := na
+
+//──────────────────────────────────────────────────────────────────────────────
+// LIMIT HISTORY SIZE
+//──────────────────────────────────────────────────────────────────────────────
+while array.size(histLines) > historyLineLimit
+    oldLn = array.shift(histLines)
+    line.delete(oldLn)
+
+while array.size(histLabels) > historyLabelLimit
+    oldLb = array.shift(histLabels)
+    label.delete(oldLb)
+
+while array.size(histBoxes) > historyBoxLimit
+    oldBx = array.shift(histBoxes)
+    box.delete(oldBx)
+
+//──────────────────────────────────────────────────────────────────────────────
+// TRADE START BAR
+//──────────────────────────────────────────────────────────────────────────────
+if flatNow and not newPos
+    tradeStartBar := na
+
+if newPos
+    tradeStartBar := bar_index
+    liveResultKind := na
+
+//──────────────────────────────────────────────────────────────────────────────
+// CREATE CURRENT TRADE OBJECTS
+//──────────────────────────────────────────────────────────────────────────────
+needCreateLevels = showLevels and strategy.position_size != 0 and not na(tradeStartBar) and na(lnEntry)
+
+if needCreateLevels
+    lnEntry := line.new(tradeStartBar, entryPx, tradeStartBar, entryPx, extend=extend.none, color=entryColor, width=lineWidth)
+    lbEntry := label.new(tradeStartBar, entryPx, "ENTRY\n" + str.tostring(entryPx, format.mintick), style=label.style_label_left, color=entryColor, textcolor=color.rgb(255, 255, 255), size=fLabelSize(historyLabelSize))
+
+    if not na(curTP1)
+        lnTP1 := line.new(tradeStartBar, curTP1, tradeStartBar, curTP1, extend=extend.none, color=tp1Color, width=lineWidth)
+        lbTP1 := label.new(tradeStartBar, curTP1, "TP1\n" + str.tostring(curTP1, format.mintick), style=label.style_label_left, color=tp1Color, textcolor=color.rgb(255, 255, 255), size=fLabelSize(historyLabelSize))
+    if not na(curTP2)
+        lnTP2 := line.new(tradeStartBar, curTP2, tradeStartBar, curTP2, extend=extend.none, color=tp2Color, width=lineWidth)
+        lbTP2 := label.new(tradeStartBar, curTP2, "TP2\n" + str.tostring(curTP2, format.mintick), style=label.style_label_left, color=tp2Color, textcolor=color.white, size=fLabelSize(historyLabelSize))
+    if not na(curTP3)
+        lnTP3 := line.new(tradeStartBar, curTP3, tradeStartBar, curTP3, extend=extend.none, color=tp3Color, width=lineWidth)
+        lbTP3 := label.new(tradeStartBar, curTP3, "TP3\n" + str.tostring(curTP3, format.mintick), style=label.style_label_left, color=tp3Color, textcolor=color.rgb(255, 255, 255), size=fLabelSize(historyLabelSize))
+    if not na(curSL)
+        lnSL := line.new(tradeStartBar, curSL, tradeStartBar, curSL, extend=extend.none, color=slColor, width=lineWidth)
+        lbSL := label.new(tradeStartBar, curSL, "SL\n" + str.tostring(curSL, format.mintick), style=label.style_label_left, color=slColor, textcolor=color.white, size=fLabelSize(historyLabelSize))
+
+//──────────────────────────────────────────────────────────────────────────────
+// UPDATE CURRENT TRADE LEVELS
+//──────────────────────────────────────────────────────────────────────────────
+// Input changes rerun the script; archived styles are assigned once on archive.
+// Only refresh live geometry at visible bars or when the entry price changes.
+// Creation, result tracking, freezing and archival still run on every bar.
+refreshLiveVisuals = barstate.islast or barstate.islastconfirmedhistory or newPos or (strategy.position_size != 0 and entryPx != entryPx[1])
+
+if refreshLiveVisuals and showLevels and strategy.position_size != 0 and not na(tradeStartBar)
+    if not na(lnEntry)
+        line.set_x1(lnEntry, tradeStartBar)
+        line.set_x2(lnEntry, bar_index)
+        line.set_y1(lnEntry, entryPx)
+        line.set_y2(lnEntry, entryPx)
+        line.set_color(lnEntry, entryColor)
+        line.set_width(lnEntry, lineWidth)
+    if not na(lbEntry)
+        label.set_x(lbEntry, bar_index)
+        label.set_y(lbEntry, entryPx)
+        label.set_text(lbEntry, "ENTRY\n" + str.tostring(entryPx, format.mintick))
+        label.set_color(lbEntry, entryColor)
+        label.set_textcolor(lbEntry, color.rgb(255, 255, 255))
+
+    if not na(lnTP1) and not na(curTP1)
+        line.set_x1(lnTP1, tradeStartBar)
+        line.set_x2(lnTP1, bar_index)
+        line.set_y1(lnTP1, curTP1)
+        line.set_y2(lnTP1, curTP1)
+        line.set_color(lnTP1, tp1Color)
+        line.set_width(lnTP1, lineWidth)
+    if not na(lbTP1) and not na(curTP1)
+        label.set_x(lbTP1, bar_index)
+        label.set_y(lbTP1, curTP1)
+        label.set_text(lbTP1, "TP1\n" + str.tostring(curTP1, format.mintick))
+        label.set_color(lbTP1, tp1Color)
+        label.set_textcolor(lbTP1, color.rgb(255, 255, 255))
+
+    if not na(lnTP2)
+        if not na(curTP2)
+            line.set_x1(lnTP2, tradeStartBar)
+            line.set_x2(lnTP2, bar_index)
+            line.set_y1(lnTP2, curTP2)
+            line.set_y2(lnTP2, curTP2)
+            line.set_color(lnTP2, tp2Color)
+            line.set_width(lnTP2, lineWidth)
+        else
+            line.delete(lnTP2)
+            lnTP2 := na
+    if not na(lbTP2)
+        if not na(curTP2)
+            label.set_x(lbTP2, bar_index)
+            label.set_y(lbTP2, curTP2)
+            label.set_text(lbTP2, "TP2\n" + str.tostring(curTP2, format.mintick))
+            label.set_color(lbTP2, tp2Color)
+            label.set_textcolor(lbTP2, color.white)
+        else
+            label.delete(lbTP2)
+            lbTP2 := na
+
+    if not na(lnTP3)
+        if not na(curTP3)
+            line.set_x1(lnTP3, tradeStartBar)
+            line.set_x2(lnTP3, bar_index)
+            line.set_y1(lnTP3, curTP3)
+            line.set_y2(lnTP3, curTP3)
+            line.set_color(lnTP3, tp3Color)
+            line.set_width(lnTP3, lineWidth)
+        else
+            line.delete(lnTP3)
+            lnTP3 := na
+    if not na(lbTP3)
+        if not na(curTP3)
+            label.set_x(lbTP3, bar_index)
+            label.set_y(lbTP3, curTP3)
+            label.set_text(lbTP3, "TP3\n" + str.tostring(curTP3, format.mintick))
+            label.set_color(lbTP3, tp3Color)
+            label.set_textcolor(lbTP3, color.rgb(255, 255, 255))
+        else
+            label.delete(lbTP3)
+            lbTP3 := na
+
+    if not na(lnSL) and not na(curSL)
+        line.set_x1(lnSL, tradeStartBar)
+        line.set_x2(lnSL, bar_index)
+        line.set_y1(lnSL, curSL)
+        line.set_y2(lnSL, curSL)
+        line.set_color(lnSL, slColor)
+        line.set_width(lnSL, lineWidth)
+    if not na(lbSL) and not na(curSL)
+        label.set_x(lbSL, bar_index)
+        label.set_y(lbSL, curSL)
+        label.set_text(lbSL, "SL\n" + str.tostring(curSL, format.mintick))
+        label.set_color(lbSL, slColor)
+        label.set_textcolor(lbSL, color.white)
+
+//──────────────────────────────────────────────────────────────────────────────
+// CURRENT TRADE BOXES
+//──────────────────────────────────────────────────────────────────────────────
+if showLevels and showTradeBoxes and strategy.position_size != 0 and not na(tradeStartBar)
+    if not na(curReward)
+        if na(bxReward)
+            bxReward := box.new(left=tradeStartBar, top=math.max(entryPx, curReward), right=bar_index, bottom=math.min(entryPx, curReward), border_color=color.new(rewardBoxColor, 0), bgcolor=color.new(rewardBoxColor, rewardBoxTransp))
+        if refreshLiveVisuals
+            box.set_left(bxReward, tradeStartBar)
+            box.set_right(bxReward, bar_index)
+            box.set_top(bxReward, math.max(entryPx, curReward))
+            box.set_bottom(bxReward, math.min(entryPx, curReward))
+            box.set_border_color(bxReward, color.new(rewardBoxColor, 0))
+            box.set_bgcolor(bxReward, color.new(rewardBoxColor, rewardBoxTransp))
+    else if not na(bxReward)
+        box.delete(bxReward)
+        bxReward := na
+
+    if not na(curSL)
+        if na(bxRisk)
+            bxRisk := box.new(left=tradeStartBar, top=math.max(entryPx, curSL), right=bar_index, bottom=math.min(entryPx, curSL), border_color=color.new(riskBoxColor, 0), bgcolor=color.new(riskBoxColor, riskBoxTransp))
+        if refreshLiveVisuals
+            box.set_left(bxRisk, tradeStartBar)
+            box.set_right(bxRisk, bar_index)
+            box.set_top(bxRisk, math.max(entryPx, curSL))
+            box.set_bottom(bxRisk, math.min(entryPx, curSL))
+            box.set_border_color(bxRisk, color.new(riskBoxColor, 0))
+            box.set_bgcolor(bxRisk, color.new(riskBoxColor, riskBoxTransp))
+    else if not na(bxRisk)
+        box.delete(bxRisk)
+        bxRisk := na
+else
+    if not na(bxReward)
+        box.delete(bxReward)
+        bxReward := na
+    if not na(bxRisk)
+        box.delete(bxRisk)
+        bxRisk := na

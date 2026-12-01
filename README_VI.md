@@ -1,5 +1,9 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Pine TradingView: giảm tải phần vẽ lịch sử (01/12/2026)
+
+Bản Pine hoàn chỉnh và hướng dẫn: [pine/OCC_R5_1_Visual_Optimized.pine](pine/OCC_R5_1_Visual_Optimized.pine) · [Cách dùng và phạm vi xác minh](pine/README.md). Bỏ cập nhật lặp lại toàn bộ hình vẽ lịch sử trên mỗi nến; giữ nguyên phần tính tín hiệu và đặt lệnh của source Pine gửi kèm. Cần dán mã vào Pine Editor có quyền chỉnh sửa; cập nhật app không tự thay mã trên TradingView. Chưa kiểm chứng runtime trong TradingView.
+
 ## Sửa đồng hồ tín hiệu và lệnh chờ LIMIT (01/12/2026)
 
 - Sửa lỗi tín hiệu mới bị báo **“Thời gian tín hiệu không hợp lệ”** hoặc quá 120 giây khi giờ máy lệch Binance. Tuổi tín hiệu nay dùng giờ Binance đã đồng bộ; thời gian chờ xử lý dùng đồng hồ đơn điệu để chỉnh giờ máy không làm tín hiệu cũ trở thành mới. Các chặn AUTO OFF, mất feed, sai mã và tín hiệu quá hạn vẫn áp dụng trước khi gửi lệnh.
