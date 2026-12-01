@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OCC | So sánh TradingView và Binance</title>
-<script>const __occParams=new URLSearchParams(location.search);if(__occParams.get('embed')==='1')document.documentElement.classList.add('embed');if(__occParams.get('view')==='real')document.documentElement.classList.add('realonly');</script>
+<script>const __occParams=new URLSearchParams(location.search);if(__occParams.get('embed')==='1')document.documentElement.classList.add('embed');if(__occParams.get('view')==='real')document.documentElement.classList.add('realonly');if(__occParams.get('dashboard')==='1')document.documentElement.classList.add('dashboardChart');</script>
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,Arial,sans-serif}
 *{box-sizing:border-box}body{margin:0;background:#081321;color:#e6f1ff}
@@ -217,6 +217,9 @@ html.embed th{background:#192532!important;color:#aab9ca!important}
 html.embed td,html.embed th{border-color:#263342!important}
 html.embed tr:hover{background:#1b2938!important}
 html.embed .good{color:#5bd6a0!important}html.embed .bad{color:#ff8292!important}
+html.dashboardChart .tradeInspector,html.dashboardChart .chartHistory,html.dashboardChart #historyToggle{display:none!important}
+html.dashboardChart.embed.realonly .grid{grid-template-columns:minmax(0,1fr)!important}
+html.dashboardChart.embed.realonly .controls{height:auto!important;min-height:30px!important;flex:0 0 auto!important;flex-wrap:wrap!important;padding:5px 8px!important;gap:6px!important}
 </style>
 </head>
 <body>
@@ -628,6 +631,7 @@ function inspectorSection(title,text){
  return section;
 }
 function renderInspector(groupId=selectedGroupId,eventId=selectedEventId,hover=false){
+ if(document.documentElement.classList.contains('dashboardChart'))return;
  const seqs=state?.tradeSequences||[];
  const seq=seqs.find(x=>x.groupId===groupId)||seqs.at(-1);
  const ev=seq?.events.find(x=>x.id===eventId)||seq?.entry||null;

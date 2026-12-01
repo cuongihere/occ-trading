@@ -877,6 +877,19 @@ body.coinAlt #altAutoControl{display:none!important}
 .auditScroll th,.auditScroll td{padding:9px 8px;border-bottom:1px solid #263342;text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:normal}
 .auditScroll th{position:sticky;top:0;background:#192532}.auditScroll th:nth-child(1){width:16%}.auditScroll th:nth-child(2){width:10%}.auditScroll th:nth-child(3){width:19%}.auditScroll th:nth-child(5){width:20%}
 .auditError{color:#ff9aa8}.auditOk{color:#81e6b4}
+
+.app>#unifiedPositions{display:none!important}
+.terminalWorkspace{height:calc(100dvh - 150px);min-height:520px}
+.terminalTrade .currentPending{display:flex;flex-direction:column;gap:6px;border:1px solid #6c5935;background:#241f16;border-radius:6px;padding:8px;overflow-wrap:anywhere}
+.terminalTrade .currentPending[hidden]{display:none!important}
+.terminalTrade .positionSection:not([data-position-state="open"]) .positionGrid{display:none!important}
+.terminalTrade #btcPositionSection:not([data-position-state="open"]) .positionEmpty{display:none!important}
+.terminalTrade #altPositionSection:not([data-position-state="open"]) .altRisk,.terminalTrade #altPositionSection:not([data-position-state="open"]) .altAlgos,.terminalTrade #altPositionSection:not([data-position-state="open"]) .altActions button[id^="altManual"]{display:none!important}
+.terminalTrade .currentOrderStatus,.terminalTrade .riskHeadline{font-size:12px!important;line-height:1.5;white-space:normal!important}
+.terminalTrade #btcPositionSection:not([data-position-state="open"]) #reverseState{display:none!important}
+#altHistoryDialog #altHistory summary{display:none}
+#altHistoryDialog .tableScroll{max-height:60dvh;overflow:auto}
+@media(max-width:900px){.terminalWorkspace{height:auto;min-height:0}}
 </style>
 </head>
 <body>
@@ -917,7 +930,7 @@ body.coinAlt #altAutoControl{display:none!important}
   </div>
  </div>
  <iframe id="tradeCompareFrame" title="Biểu đồ nến thật BTCUSDT và lệnh OCC thực tế trên Binance"
-  src="/occ-compare?embed=1&view=real" loading="eager" referrerpolicy="no-referrer"></iframe>
+  src="/occ-compare?embed=1&view=real&dashboard=1" loading="eager" referrerpolicy="no-referrer"></iframe>
 </section>
 </div>
 <aside class="terminalTrade"><div class="terminalHeading"><span>QUẢN LÝ GIAO DỊCH</span><small>LIVE</small></div><section class="topgrid">
@@ -979,8 +992,8 @@ body.coinAlt #altAutoControl{display:none!important}
   </label>
   <div id="sizingAlert" class="sizingAlert unavailable" role="status" aria-live="polite">Đang kiểm tra khối lượng TP1/TP2/TP3 theo Binance…</div>
   <div class="settingActions"><div class="row"><button id="save" class="primary">Lưu cấu hình</button>
-<button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button><button id="cancelLimit" class="minor" hidden>Hủy LIMIT</button></div>
-<span id="settingStatus" class="small">Tự lưu · Auto OFF khi sửa</span><span id="limitInfo" class="small" aria-live="polite"></span></div>
+<button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button></div>
+<span id="settingStatus" class="small">Tự lưu · Auto OFF khi sửa</span></div>
 <div class="squareSettings" aria-label="Binance Square tự động đăng bài sau khi Entry Futures khớp">
  <div class="squareTitle">BINANCE SQUARE · 3 NHÓM ĐĂNG BÀI RIÊNG BIỆT</div>
  <div class="squareMode">
@@ -1034,8 +1047,9 @@ body.coinAlt #altAutoControl{display:none!important}
 </section>
 <section id="btcPositionSection" class="positionSection" aria-label="Vị thế BTCUSDT và quản lý chốt lời">
  <div class="panel accountPanel">
-  <h2>Vị thế · Bot</h2>
+  <h2>Lệnh đang chạy · BTCUSDT</h2>
   <div class="riskHeadline" id="riskHeadline">Đang đọc vị thế từ Binance…</div>
+  <div id="btcPendingBox" class="currentPending" hidden><span id="limitInfo" class="small" aria-live="polite"></span><button id="cancelLimit" class="minor" hidden>Hủy LIMIT</button></div>
   <div class="riskUpdated" id="riskUpdated">Dữ liệu vị thế sẽ cập nhật tự động</div>
   <div class="riskUpdated" id="entryTiming" role="status">Độ trễ Entry: chưa có tín hiệu mới</div>
   <div class="positionGrid">
@@ -1075,7 +1089,8 @@ body.coinAlt #altAutoControl{display:none!important}
  </div>
 </section>
 <section id="altPositionSection" class="positionSection" hidden><div class="panel">
- <div class="row" style="justify-content:space-between"><h2 id="altPositionTitle">Vị thế OCC · Coin đang chọn</h2><span class="small" id="altBotStatus">AUTO OFF</span></div>
+ <div class="row" style="justify-content:space-between"><h2 id="altPositionTitle">Lệnh đang chạy</h2><span class="small" id="altBotStatus">AUTO OFF</span></div>
+ <div id="altCurrentStatus" class="currentOrderStatus" role="status">Đang đọc Binance…</div><div id="altPendingBox" class="currentPending" hidden></div>
  <div class="altRisk">
   <div><small>Chiều / KL</small><strong id="altQty">—</strong></div>
   <div><small>Entry</small><strong id="altEntry">—</strong></div>
@@ -1092,16 +1107,11 @@ body.coinAlt #altAutoControl{display:none!important}
   <button id="altManualTP3" class="minor" disabled>Chốt TP3 MARKET</button>
   <button id="altManualClose" class="minor" disabled>Đóng toàn bộ</button>
   <button id="altReconcile" class="minor">Đối soát</button>
-  <button id="altHistoryRefresh" class="minor">Làm mới PnL</button>
+  
   <button id="altRemoveSymbol" class="minor">Xóa mã</button>
  </div>
  <div id="altActionStatus" role="status" style="color:#ffc99d;font-size:11px;min-height:16px"></div>
- <details id="altHistory"><summary style="font-size:11px">Lịch sử thực tế · Coin đang chọn</summary>
-  <div id="altHistorySummary" class="small">Chưa đồng bộ</div>
-  <div class="tableScroll"><table style="font-size:10px;width:100%">
-  <thead><tr><th>Thời gian</th><th>Chiều</th><th>Entry</th><th>Exit</th><th>Net USDT</th><th>Trạng thái</th></tr></thead>
-  <tbody id="altHistoryRows"><tr><td colspan="6">Chưa có giao dịch đối soát</td></tr></tbody></table></div>
- </details>
+ 
 </div></section>
 </aside>
 </main>
@@ -1111,6 +1121,12 @@ body.coinAlt #altAutoControl{display:none!important}
  <th>Khối lượng</th><th>Entry</th><th>PnL mở</th><th>SL/TP</th><th>Xem</th></tr></thead>
  <tbody id="unifiedPositionsRows"><tr><td colspan="8">Chưa có dữ liệu</td></tr></tbody></table></div>
 </section>
+<dialog id="altHistoryDialog" class="coinDialog botActivityDialog"><div class="auditHeader"><h2 id="altHistoryTitle">Lịch sử giao dịch</h2><button id="closeAltHistory" type="button">Đóng</button></div><details id="altHistory"><summary style="font-size:11px">Lịch sử thực tế · Coin đang chọn</summary>
+  <div id="altHistorySummary" class="small">Chưa đồng bộ</div>
+  <div class="tableScroll"><table style="font-size:10px;width:100%">
+  <thead><tr><th>Thời gian</th><th>Chiều</th><th>Entry</th><th>Exit</th><th>Net USDT</th><th>Trạng thái</th></tr></thead>
+  <tbody id="altHistoryRows"><tr><td colspan="6">Chưa có giao dịch đối soát</td></tr></tbody></table></div>
+ </details><div class="coinButtons"><button id="altHistoryRefresh" class="minor">Đồng bộ lịch sử Binance</button><a id="altHistoryChart" target="_blank" rel="noopener noreferrer" href="/occ-compare?view=real">Tra soát trên biểu đồ</a></div></dialog>
 <dialog id="botActivityDialog" class="coinDialog botActivityDialog">
  <div class="auditHeader"><h2>Nhật ký hoạt động bot · Live</h2><button type="button" id="closeBotActivity">Đóng</button></div>
  <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
@@ -1431,6 +1447,7 @@ async function refreshLive(){
   $('enabled').checked=!!s.armed;
   const pending=s.pendingLimit;
   $('cancelLimit').hidden=!pending;
+  $('btcPendingBox').hidden=!pending;
   $('cancelLimit').disabled=autoBusy||s.busy||!s.connected;
   $('limitInfo').textContent=pending?'LIMIT '+pending.side+' '+pending.qty+' BTC @'+fmt(pending.price,2)+' · '+Math.max(0,Math.ceil((pending.expiresAt-Date.now())/1000))+'s':'';
   if(pending)$('settingStatus').textContent='LIMIT chờ khớp · chưa có STOP/TP';
@@ -1721,6 +1738,7 @@ function clearCompact(message){
  $('compactUnverified').textContent='';
 }
 function resetPositionAnalysis(message){
+ $('btcPositionSection').dataset.positionState='unknown';
  manualSnapshot=null;manualPosition=null;setManualButtons();
  $('positionAnalysis').hidden=true;
   $('repairProtection').hidden=true;
@@ -1735,13 +1753,14 @@ function showPositionAnalysis(data){
   resetPositionAnalysis(data?.message||data?.warnings?.[0]||'Chờ Binance đồng bộ vị thế');return;
  }
  const p=data.position,positionOpen=data.status==='open';
+ $('btcPositionSection').dataset.positionState=positionOpen?'open':(data.normalOrderCount||data.algoCount)?'orders':'flat';
  $('positionAnalysis').hidden=!positionOpen;
   const noProtection=positionOpen&&data.algoCount===0&&data.normalOrderCount===0;
   $('repairProtection').hidden=!noProtection;
   $('repairProtection').disabled=repairBusy||!repairConnected;
   if(!noProtection&&!repairBusy)$('repairProtectionStatus').textContent='';
  $('riskHeadline').textContent=positionOpen?
-  p.side+' · '+fmt(p.quantityBTC,6)+' BTC còn lại':'Không có vị thế BTCUSDT';
+  p.side+' · '+fmt(p.quantityBTC,6)+' BTC còn lại':(data.normalOrderCount||data.algoCount)?'Không có vị thế · còn lệnh trên Binance':'Không có lệnh đang chạy';
  $('riskUpdated').textContent='Đọc từ Binance lúc '+vn(data.fetchedAt);
  const metrics=$('riskSummary');metrics.replaceChildren();metrics.hidden=!positionOpen;
  if(positionOpen){
@@ -1895,7 +1914,7 @@ $('closeConfigBtn')?.addEventListener('click',()=>{$('autoConfigDetails').open=f
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('autoConfigDetails').open=false;}});
 $('autoConfigDetails')?.addEventListener('click',e=>{const body=e.target.closest('.autoConfigBody');const summary=e.target.closest('.autoConfigSummary');if(e.target===e.currentTarget&&!body&&!summary)e.currentTarget.open=false;});
 
-$('openHistoryBtn')?.addEventListener('click',()=>{$('historyDrawer').open=true;});
+$('openHistoryBtn')?.addEventListener('click',()=>{if(!document.body.classList.contains('coinAlt'))$('historyDrawer').open=true;});
 $('closeHistoryBtn')?.addEventListener('click',e=>{
  e.preventDefault();e.stopPropagation();$('historyDrawer').open=false;
 });
@@ -2029,10 +2048,11 @@ const unifiedUI=(()=>{
   const alt=symbol!=='BTCUSDT';
   document.body.classList.toggle('coinAlt',alt);
   el('altPositionSection').hidden=!alt;
+  if(alt){el('altPositionSection').dataset.positionState='unknown';el('altCurrentStatus').textContent='Đang đọc Binance · '+symbol;el('altPendingBox').hidden=true;el('altActionStatus').textContent='';for(const id of ['altManualTP1','altManualTP2','altManualTP3','altManualClose'])el(id).disabled=true;}
   el('currentSymbolLabel').textContent='OCC / '+symbol;
   el('selectedChartTitle').textContent=symbol+' · Lệnh OCC';
   el('selectedChartExpand').href='/occ-compare?view=real&symbol='+encodeURIComponent(symbol);
-  el('tradeCompareFrame').src='/occ-compare?embed=1&view=real&symbol='+encodeURIComponent(symbol);
+  el('tradeCompareFrame').src='/occ-compare?embed=1&view=real&dashboard=1&symbol='+encodeURIComponent(symbol);
   if(alt)el('historyDrawer').open=false;
   render();
   if(alt)readSelected().catch(e=>msg(e.message));
@@ -2086,7 +2106,10 @@ const unifiedUI=(()=>{
   el('altBotStatus').textContent=row.halted?'KHÓA AN TOÀN':row.armed?'AUTO ON':'AUTO OFF';
   // Allow OFF while armed even if Binance disconnects or the executor is halted.
   el('altAutoToggle').disabled=!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit));
-  el('altPositionTitle').textContent='Vị thế OCC · '+selected;
+  el('altPositionTitle').textContent='Lệnh đang chạy · '+selected;
+  const pending=row.pendingLimit;
+  el('altPendingBox').hidden=!pending;
+  el('altPendingBox').textContent=pending?'LIMIT '+pending.side+' · '+pending.qty+' '+selected.replace(/USDT$/,'')+' @ '+pending.price+' · chờ khớp':'';
   const table=el('unifiedPositionsRows');table.replaceChildren();
   for(const v of model.rows){
    const tr=document.createElement('tr'),a=v.account,p=Number(a?.positionQty||0);
@@ -2124,6 +2147,9 @@ const unifiedUI=(()=>{
    if(symbol!==selected)return;
    analysis=pos;
    const p=pos.position;
+   const positionState=pos.status==='open'?'open':pos.status==='flat'?(pos.normalOrderCount||pos.algoCount?'orders':'flat'):'unknown';
+   el('altPositionSection').dataset.positionState=positionState;
+   el('altCurrentStatus').textContent=positionState==='open'?(p?.side||'')+' · '+fmt(p?.quantityBTC,8)+' '+symbol.replace(/USDT$/,''):positionState==='flat'?'Không có lệnh đang chạy':positionState==='orders'?'Không có vị thế · còn lệnh trên Binance':'Chưa xác minh được vị thế Binance';
    el('altQty').textContent=p?p.side+' · '+fmt(p.quantityBTC,8):'FLAT';
    el('altEntry').textContent=p?fmt(p.entryPrice,8):'—';
    el('altMark').textContent=p?fmt(p.markPrice,8):'—';
@@ -2148,7 +2174,7 @@ const unifiedUI=(()=>{
    for(const [role,id] of Object.entries(actions))
     el(id).disabled=!pos.manual?.allowed||!pos.manual?.[role];
    msg((pos.warnings||[]).slice(0,2).join(' · '));
-  }catch(e){msg('Không xác minh được vị thế '+symbol+': '+e.message);
+  }catch(e){if(symbol!==selected)return;el('altPositionSection').dataset.positionState='unknown';el('altCurrentStatus').textContent='Chưa xác minh được vị thế Binance';msg('Không xác minh được vị thế '+symbol+': '+e.message);
    for(const id of ['altManualTP1','altManualTP2','altManualTP3','altManualClose'])el(id).disabled=true;}
  }
  function fillCoinConfig(cfg){
@@ -2275,6 +2301,8 @@ const unifiedUI=(()=>{
   catch(e){msg(e.message);}
  };
  el('altHistory').addEventListener('toggle',()=>{if(el('altHistory').open)readHistory();});
+ el('openHistoryBtn').addEventListener('click',()=>{if(selected==='BTCUSDT')return;el('altHistoryTitle').textContent='Lịch sử giao dịch · '+selected;el('altHistoryChart').href='/occ-compare?view=real&symbol='+encodeURIComponent(selected);el('altHistorySummary').textContent='Đang đồng bộ…';el('altHistoryRows').replaceChildren();el('altHistoryDialog').showModal();el('altHistory').open=true;readHistory();});
+ el('closeAltHistory').onclick=()=>el('altHistoryDialog').close();
  refresh();setInterval(refresh,6500);
  return {refresh,choose,readSelected};
 })();
