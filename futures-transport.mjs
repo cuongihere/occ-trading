@@ -24,6 +24,12 @@ export class FuturesTransport{
   this.key=apiKey;this.secret=apiSecret;this.fetchFn=fetchFn;this.clock=clock;this.offset=0;
   this.clockSyncTask=null;this.clockSyncVersion=0;this.clockSyncedAt=null;
  }
+ exchangeNow(){
+  const now=this.clock()+this.offset,stamp=Math.floor(now);
+  if(!Number.isFinite(now)||!Number.isSafeInteger(stamp)||stamp<=0)
+   throw Error('Giờ Binance không hợp lệ; không gửi lệnh');
+  return stamp;
+ }
  async request(method,path,params={},timeRetried=false){
   if(!(method==='GET'?GETS:method==='POST'?POSTS:DELETES).has(path))throw Error('Endpoint not allowed');
   if(params.symbol&&!this.allowedSymbols.has(params.symbol))throw Error(
@@ -40,7 +46,7 @@ export class FuturesTransport{
    if(params.type==='LIMIT'){
     const allowed=['symbol','side','positionSide','type','timeInForce','quantity','price',
      'goodTillDate','newClientOrderId','newOrderRespType'];
-    const deadline=Number(params.goodTillDate),now=this.clock()+this.offset;
+    const deadline=Number(params.goodTillDate),now=this.exchangeNow();
     if(!this.allowedSymbols.has(params.symbol)||!['BUY','SELL'].includes(params.side)||
        params.positionSide!=='BOTH'||params.timeInForce!=='GTD'||
        params.newOrderRespType!=='ACK'||!/^OCC(?:BTC|M)-[0-9a-f]{14}$/.test(params.newClientOrderId||'')||
@@ -68,7 +74,7 @@ export class FuturesTransport{
   if(!isPublic){
    // Read-only gets tolerate network jitter; mutations keep the 5s window.
    qs.append('recvWindow',method==='GET'?'10000':'5000');
-   qs.append('timestamp',String(Math.floor(this.clock()+this.offset)));
+   qs.append('timestamp',String(this.exchangeNow()));
    qs.append('signature',createHmac('sha256',this.secret).update(qs.toString()).digest('hex'));
   }
   const offsetVersion=this.clockSyncVersion;

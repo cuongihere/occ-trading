@@ -1453,7 +1453,7 @@ async function refreshLive(){
   $('cancelLimit').hidden=!pending;
   $('btcPendingBox').hidden=!pending;
   $('cancelLimit').disabled=autoBusy||s.busy||!s.connected;
-  $('limitInfo').textContent=pending?'LIMIT '+pending.side+' '+pending.qty+' BTC @'+fmt(pending.price,2)+' · '+Math.max(0,Math.ceil((pending.expiresAt-Date.now())/1000))+'s':'';
+  $('limitInfo').textContent=pending?'LIMIT '+pending.side+' '+pending.qty+' BTC @'+fmt(pending.price,2)+(pending.orderId?' · Binance Order ID '+pending.orderId:' · Client ID '+pending.clientId)+(s.halted?' · cần đối soát':' · chờ khớp · '+Math.max(0,Math.ceil((pending.expiresAt-Date.now())/1000))+'s'):'';
   if(pending)$('settingStatus').textContent='LIMIT chờ khớp · chưa có STOP/TP';
   if(!reverseBusy&&s.config){
    $('reverseToggle').checked=s.config.reverseOnSignal===true;
@@ -2134,7 +2134,7 @@ const unifiedUI=(()=>{
   el('altPositionTitle').textContent='Lệnh đang chạy · '+selected;
   const pending=row.pendingLimit;
   el('altPendingBox').hidden=!pending;
-  el('altPendingBox').textContent=pending?'LIMIT '+pending.side+' · '+pending.qty+' '+selected.replace(/USDT$/,'')+' @ '+pending.price+' · chờ khớp':'';
+  el('altPendingBox').textContent=pending?'LIMIT '+pending.side+' · '+pending.qty+' '+selected.replace(/USDT$/,'')+' @ '+pending.price+(pending.orderId?' · Binance Order ID '+pending.orderId:' · Client ID '+pending.clientId)+(row.halted?' · cần đối soát':' · chờ khớp'):'';
   const table=el('unifiedPositionsRows');table.replaceChildren();
   for(const v of model.rows){
    const tr=document.createElement('tr'),a=v.account,p=Number(a?.positionQty||0);
@@ -2346,7 +2346,7 @@ const unifiedUI=(()=>{
    const rows=data.events.filter(e=>filter.value==='ALL'||(filter.value==='SIGNAL'?/SIGNAL|WARMUP|RESYNC/.test(e.type):filter.value==='ERROR'?/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type):/ENTRY|LIMIT|PROTECT|TP|FLAT|REVERSE/.test(e.type)));
    for(const e of rows){
     const tr=document.createElement('tr');
-    const detail=[e.message,e.side,e.orderType,e.quantity!=null?'KL '+e.quantity:'',e.price!=null?'Giá '+e.price:'',e.executedQty!=null?'Khớp '+e.executedQty:'',e.status,e.triggerPrice!=null?'Trigger '+e.triggerPrice:'',e.signalDelayMs!=null?'Nhận sau đóng nến '+e.signalDelayMs+' ms':'',e.queueWaitMs!=null?'Chờ xử lý '+e.queueWaitMs+' ms':''].filter(Boolean).join(' · ');
+    const detail=[e.message,e.side,e.orderType,e.quantity!=null?'KL '+e.quantity:'',e.price!=null?'Giá '+e.price:'',e.executedQty!=null?'Khớp '+e.executedQty:'',e.status,e.triggerPrice!=null?'Trigger '+e.triggerPrice:'',e.signalDelayMs!=null?'Nhận sau đóng nến '+e.signalDelayMs+' ms':'',e.queueWaitMs!=null?'Chờ xử lý '+e.queueWaitMs+' ms':'',e.localClockOffsetMs!=null?'Giờ Binance − giờ máy '+e.localClockOffsetMs+' ms':''].filter(Boolean).join(' · ');
     const values=[new Date(e.at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}),e.symbol,e.type,detail,[e.orderId,e.clientId,e.signalId].filter(Boolean).join(' / ')];
     for(const v of values){const td=document.createElement('td');td.textContent=v;tr.append(td);}
     if(/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type))tr.children[2].className='auditError';

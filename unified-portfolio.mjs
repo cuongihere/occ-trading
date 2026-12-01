@@ -14,10 +14,10 @@ export const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
 const MAX_ADDITIONAL_SYMBOLS=12;
 const inertVault=()=>({exists:()=>false,load:()=>null,save:()=>{},delete:()=>{}});
 export class UnifiedPortfolio{
- constructor({dataDir,btc,clock=Date.now,publicGet=null,feedFactory=callbacks=>new BinanceFeed(callbacks)}){
+ constructor({dataDir,btc,clock=Date.now,monotonicClock=()=>performance.now(),publicGet=null,feedFactory=callbacks=>new BinanceFeed(callbacks)}){
   if(!btc||!btc.symbol||btc.symbol!=='BTCUSDT')throw Error('Canonical BTC executor required');
   this.dir=resolve(dataDir);this.file=resolve(this.dir,'unified-symbols.json');
-  this.btc=btc;this.clock=clock;
+  this.btc=btc;this.clock=clock;this.monotonicClock=monotonicClock;
   this.publicGet=publicGet||this.fetchMarket.bind(this);
   this.peers=new Map();this.engines=new Map();this.marketCache=null;this.marketAt=0;
   this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
@@ -304,11 +304,18 @@ export class UnifiedPortfolio{
   const armedAtDetection=s.armed,armEpoch=s.armEpoch;
   const sourceFeed=this.feeds.get(symbol),generation=sourceFeed?.generation;
   const detectedAt=this.clock();
+  // Signal/candle timestamps belong to Binance UTC, not the PC's wall clock.
+  // Keep a monotonic queue age as well, so correcting the PC clock cannot
+  // make a signal that waited too long become fresh again.
+  const exchangeNow=()=>typeof sourceFeed?.now==='function'?sourceFeed.now():this.clock();
+  const detectedExchangeAt=exchangeNow(),detectedMono=this.monotonicClock();
+  const initialAge=detectedExchangeAt-Number(signal.time);
   const key=Number.isSafeInteger(signal.barTime)?symbol+':'+signal.barTime+':'+signal.side:null;
   if(key&&this.seenSignals.has(key))return;
   if(key){this.seenSignals.set(key,detectedAt);if(this.seenSignals.size>512)this.seenSignals.delete(this.seenSignals.keys().next().value);}
   const latest={id:signal.id,barTime:signal.barTime,time:signal.time,side:signal.side,
-   candleClose:signal.candleClose,detectedAt,status:'SIGNAL_DETECTED',message:'Đã nhận nến đóng'};
+   candleClose:signal.candleClose,detectedAt,detectedExchangeAt,
+   status:'SIGNAL_DETECTED',message:'Đã nhận nến đóng'};
   this.lastSignals.set(symbol,latest);
   const log=(type,message,details={})=>{
    const previous=s.auditSignal;s.auditSignal=signal;
@@ -319,15 +326,19 @@ export class UnifiedPortfolio{
   const isHealthy=()=>Boolean(typeof feedHealthy==='function'?feedHealthy():feedHealthy)&&
    (!sourceFeed||(this.feeds.get(symbol)===sourceFeed&&sourceFeed.generation===generation&&sourceFeed.healthy()));
   const blocked=()=>{
-   const age=this.clock()-Number(signal.time);
+   const currentAge=exchangeNow()-Number(signal.time),elapsed=this.monotonicClock()-detectedMono;
+   const validTime=Number.isFinite(initialAge)&&Number.isFinite(currentAge)&&
+    Number.isFinite(elapsed)&&elapsed>=0&&initialAge>=-5000&&currentAge>=-5000;
+   const age=Math.max(currentAge,initialAge+elapsed);
    return !armedAtDetection||!s.armed?'AUTO OFF':s.armEpoch!==armEpoch?'AUTO đã đổi trạng thái sau tín hiệu':
     s.halted?'Khóa an toàn':!isHealthy()?'Feed không khỏe':!signal.eligible?'Engine chưa đủ điều kiện':
     signal.symbol&&signal.symbol!==symbol?'Sai mã tín hiệu':
-    !Number.isFinite(age)||age< -5000?'Thời gian tín hiệu không hợp lệ':
+    !validTime?'Thời gian tín hiệu không hợp lệ':
     age>120000?'Tín hiệu quá 120 giây':null;
   };
   log('SIGNAL_DETECTED','OCC M15 '+signal.side+' · nến đóng '+signal.candleClose,
-   {triggerPrice:signal.triggerPrice,candleClose:signal.candleClose,signalDelayMs:detectedAt-Number(signal.time)});
+   {triggerPrice:signal.triggerPrice,candleClose:signal.candleClose,signalDelayMs:initialAge,
+    exchangeTime:detectedExchangeAt,localClockOffsetMs:detectedExchangeAt-detectedAt});
   const initialReason=blocked();
   if(initialReason){log('SIGNAL_SKIPPED',initialReason,{reason:initialReason});return;}
   log('SIGNAL_QUEUED','Đợi lượt xử lý; kiểm tra lại dữ liệu và AUTO trước khi gửi');
@@ -339,7 +350,7 @@ export class UnifiedPortfolio{
     await this.inspectPeers(symbol);
     reason=blocked()||(s.busy?'Đang xử lý thao tác khác trên mã':null);
     if(reason){log('SIGNAL_SKIPPED',reason,{reason});return;}
-    latest.queueWaitMs=this.clock()-detectedAt;
+    latest.queueWaitMs=this.monotonicClock()-detectedMono;
     log('SIGNAL_DISPATCH','Kiểm tra và gửi theo chế độ '+s.config.entryMode,{queueWaitMs:latest.queueWaitMs});
     const result=await s.signal(signal,isHealthy(),quoteProvider,()=>{
      const reason=blocked();if(reason)throw Error(reason);

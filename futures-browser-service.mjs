@@ -67,7 +67,7 @@ export class BrowserFutures{
   const context=this.auditSignal||this.pendingLimit||null;
   const event={at:Date.now(),symbol:this.symbol,type:clean(type),message:clean(message),
    signalId:context?.id||context?.signalId||null,barTime:context?.barTime||context?.signalBarTime||null};
-  for(const key of ['side','orderType','quantity','price','orderId','clientId','status','executedQty','reason','triggerPrice','candleClose','expiresAt','signalDelayMs','queueWaitMs']){
+  for(const key of ['side','orderType','quantity','price','orderId','clientId','status','executedQty','reason','triggerPrice','candleClose','expiresAt','signalDelayMs','queueWaitMs','exchangeTime','localClockOffsetMs']){
    const v=details[key];if(typeof v==='number'&&Number.isFinite(v))event[key]=v;else if(typeof v==='string')event[key]=clean(v);
   }
   this.events.push(event);this.events=this.events.slice(-50);

@@ -57,7 +57,13 @@ export function installLimitEntry(BrowserFutures){
    filters:{stepSize:Number(lot.stepSize),minQty:Number(lot.minQty),
     minNotional,tickSize:tick},quotePrice:price},c);
   const clientId=(this.symbol==='BTCUSDT'?'OCCBTC-':'OCCM-')+randomBytes(7).toString('hex');
-  const now=Date.now(),goodTillDate=Math.floor((now+660000)/1000)*1000;
+  const now=Date.now();
+  // GTD is interpreted by Binance, so use the same adjusted clock as signing.
+  // Local waiting/expiry timestamps remain paired with Date.now() below.
+  const exchangeNow=typeof this.api.exchangeNow==='function'?this.api.exchangeNow():now;
+  const goodTillDate=Math.floor((exchangeNow+660000)/1000)*1000;
+  if(!Number.isSafeInteger(exchangeNow)||exchangeNow<=0||!Number.isSafeInteger(goodTillDate))
+   throw Error('Giờ Binance không hợp lệ; chưa gửi LIMIT');
   const p={symbol:this.symbol,clientId,side,qty:plan.qtyBTC,price,signalId:signal.id,
     signalBarTime:Number(signal.barTime),signalClose:Number(signal.candleClose),
     signalTriggerPrice:Number(signal.triggerPrice),signalCrossMA:Number(signal.crossPrice),
@@ -82,8 +88,8 @@ export function installLimitEntry(BrowserFutures){
   const o=await readVerifiedLimit(this,p);
   if(!live.has(o.status)&&!completed.has(o.status))
    throw Error('LIMIT Binance trả trạng thái chưa rõ '+o.status);
-  this.log('LIMIT_PENDING','LIMIT '+side+' '+plan.qtyBTC+' BTC @'+price+
-   ' · đợi '+c.limitWaitSeconds+' giây; GTD dự phòng 11 phút');
+  this.log('LIMIT_PENDING','LIMIT '+side+' '+plan.qtyBTC+' '+this.symbol+' @'+price+
+   ' đã gửi Binance; chờ khớp tối đa '+c.limitWaitSeconds+' giây; GTD dự phòng 11 phút');
   if(completed.has(o.status))await this.finalizeLimit(o);
   return this.snapshot();
  };

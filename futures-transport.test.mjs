@@ -148,3 +148,31 @@ test('Binance server-time response must be valid before any GET retry',async()=>
  await assert.rejects(t.get('/fapi/v2/account'),/Không thể xác minh giờ Binance/);
  assert.equal(reads,1);
 });
+
+test('exchangeNow provides the same adjusted integer clock used to sign requests',async()=>{
+ const calls=[];
+ const t=new FuturesTransport({apiKey:'key',apiSecret:'secret',clock:()=>1000000.75,
+  fetchFn:async(url,options)=>{calls.push({url,options});return {ok:true,status:200,json:async()=>({})};}});
+ t.offset=120000.5;
+ assert.equal(t.exchangeNow(),1120001);
+ await t.get('/fapi/v2/account');
+ assert.equal(new URL(calls[0].url).searchParams.get('timestamp'),'1120001');
+ t.close();
+});
+
+test('invalid adjusted clock blocks signed reads and mutations before fetch',async()=>{
+ let calls=0;
+ const t=new FuturesTransport({apiKey:'key',apiSecret:'secret',
+  fetchFn:async()=>{calls++;throw Error('No request expected');}});
+ for(const now of [NaN,Infinity,0,-1,Number.MAX_SAFE_INTEGER+1]){
+  t.clock=()=>now;
+  assert.throws(()=>t.exchangeNow(),/Giờ Binance/);
+  await assert.rejects(t.get('/fapi/v2/account'),/Giờ Binance/);
+  await assert.rejects(t.post('/fapi/v1/order',{symbol:'BTCUSDT',side:'BUY',
+   positionSide:'BOTH',type:'MARKET',quantity:'.01'}),/Giờ Binance/);
+ }
+ t.clock=()=>1000000;t.offset=NaN;
+ assert.throws(()=>t.exchangeNow(),/Giờ Binance/);
+ assert.equal(calls,0);
+ t.close();
+});
