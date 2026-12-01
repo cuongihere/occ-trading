@@ -233,7 +233,7 @@ html.dashboardChart.embed.realonly .controls{height:auto!important;min-height:30
 <main>
 <p class="note"><strong>Phân biệt nguồn dữ liệu:</strong> chart bên trái dựng lại OCC theo <strong>engine SMMA8 của app</strong>, không giả vờ chạy trực tiếp Pine của TradingView. Chart bên phải chỉ đánh dấu <strong>fill đã xác minh từ Binance và ghi vào OCC SQLite</strong>; không lấy giá đặt lệnh làm giá khớp. Mọi ghép cặp tín hiệu ↔ fill chỉ là <strong>đối chiếu theo thời gian</strong>, chưa chứng minh lệnh xuất phát từ tín hiệu nào.</p>
 <div class="controls">
-<label>Khoảng <select id="bars"><option value="1">1 ngày</option><option value="3">3 ngày</option><option value="7" selected>7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label>
+<label>Khoảng <select id="bars"><option value="1" selected>1 ngày</option><option value="3">3 ngày</option><option value="7">7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label>
 <label><input type="checkbox" id="showMA" checked> OCC</label>
 <label><input type="checkbox" id="showCross" checked> Giao cắt</label>
 <label><input type="checkbox" id="showFills" checked> Lệnh thật</label>
@@ -795,7 +795,8 @@ async function focusGroup(groupId){
 }
 async function refresh(days=null){
  if($('reload').disabled)return false;
- const requestDays=Math.max(loadingDays,days||Number($('bars').value));
+ // Keep the existing seven-day OCC seed even when showing only one day.
+ const requestDays=Math.max(7,loadingDays,days||Number($('bars').value));
  $('reload').disabled=true;
  $('status').textContent='Đang đọc Binance Futures M15/H4 và fill đã xác minh…';
  try{
