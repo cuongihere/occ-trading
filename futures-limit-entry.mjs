@@ -39,7 +39,7 @@ export function installLimitEntry(BrowserFutures){
   const exactTrigger=c.limitBasis==='OCC_TRIGGER';
   const reference=side==='LONG'?Math.min(basis,marketPrice):Math.max(basis,marketPrice);
   const data=await this.api.get('/fapi/v1/exchangeInfo');
-  const symbol=data?.symbols?.find(x=>x.symbol===this.symbol&&x.status==='TRADING'&&x.contractType==='PERPETUAL');
+  const symbol=data?.symbols?.find(x=>x.symbol===this.symbol&&x.status==='TRADING'&&['PERPETUAL','TRADIFI_PERPETUAL'].includes(x.contractType));
   const lot=symbol?.filters?.find(x=>x.filterType==='LOT_SIZE');
   const tick=Number(symbol?.filters?.find(x=>x.filterType==='PRICE_FILTER')?.tickSize);
   const minNotional=Number(symbol?.filters?.find(x=>x.filterType==='MIN_NOTIONAL')?.notional)||5;
@@ -66,6 +66,7 @@ export function installLimitEntry(BrowserFutures){
   // From this durable checkpoint onwards a Binance order may have been sent.
   this.limitSubmissionStarted=true;
   this.saveIntent({phase:'LIMIT_SENDING',...p});
+  this.log('LIMIT_SENDING','Gửi LIMIT '+side+' @'+price,{side,orderType:'LIMIT',quantity:plan.qtyBTC,price,clientId,expiresAt:p.expiresAt});
   // Never retry a mutation if ACK is lost.
   const ack=await this.api.post('/fapi/v1/order',{
    symbol:this.symbol,side:side==='LONG'?'BUY':'SELL',positionSide:'BOTH',
@@ -75,6 +76,7 @@ export function installLimitEntry(BrowserFutures){
   if(!ack?.orderId)throw Error('Binance chưa xác nhận LIMIT Order ID');
   p.orderId=String(ack.orderId);
   this.pendingLimit=p;
+  this.log('LIMIT_ACK','Binance trả Order ID LIMIT',{orderId:p.orderId,clientId,orderType:'LIMIT',price,quantity:plan.qtyBTC});
   this.saveIntent({phase:'LIMIT_PENDING',...p});
   const o=await readVerifiedLimit(this,p);
   if(!live.has(o.status)&&!completed.has(o.status))
@@ -89,6 +91,7 @@ export function installLimitEntry(BrowserFutures){
   if(!p)throw Error('Thiếu checkpoint LIMIT để xác minh');
   const o=checkOrder(raw,p),qty=Number(o.executedQty);
   if(!completed.has(o.status))throw Error('LIMIT vẫn đang mở; không được dựng STOP');
+  this.log('LIMIT_RESULT','Binance xác nhận trạng thái kết thúc LIMIT '+o.status,{orderId:p.orderId,clientId:p.clientId,status:o.status,executedQty:qty,price:p.price,orderType:'LIMIT'});
   const snap=await this.inspect();
   if(snap.openOrders||snap.openAlgos||snap.hasOtherPositions)
    throw Error('Binance còn lệnh khác sau khi LIMIT kết thúc');
@@ -170,6 +173,8 @@ export function installLimitEntry(BrowserFutures){
    if(!cancelNow&&Date.now()<p.expiresAt&&o.status==='NEW')return;
    // Partial fills also trigger immediate cancellation so the size cannot
    // increase after a STOP is installed.
+   const reason=cancelNow?'Người dùng tắt AUTO / yêu cầu hủy':o.status==='PARTIALLY_FILLED'?'Khớp một phần: ngăn tăng vị thế':'Hết thời gian chờ LIMIT';
+   this.log('LIMIT_CANCEL_SENDING',reason,{reason,orderId:p.orderId,clientId:p.clientId,status:o.status,executedQty:Number(o.executedQty)});
    this.saveIntent({phase:'LIMIT_CANCEL_SENDING',...p});
    this.limitCancelUncertain=true;
    mutated=true;

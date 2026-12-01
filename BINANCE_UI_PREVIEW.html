@@ -869,6 +869,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 body.coinAlt #altAutoControl{display:none!important}
 .selectedConfigCard #openCoinSettings{display:none!important}
 @media(max-width:900px){.terminalWatch .watchCard{flex:1 1 155px}}
+
+.botActivityDialog{width:min(1120px,96vw);max-height:90dvh;padding:18px}
+.auditHeader,.auditTools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.auditTools{justify-content:flex-start;margin:12px 0}.auditTools label{min-width:150px}
+.auditScroll{overflow:auto;max-height:65dvh}.auditScroll table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.auditScroll th,.auditScroll td{padding:9px 8px;border-bottom:1px solid #263342;text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:normal}
+.auditScroll th{position:sticky;top:0;background:#192532}.auditScroll th:nth-child(1){width:16%}.auditScroll th:nth-child(2){width:10%}.auditScroll th:nth-child(3){width:19%}.auditScroll th:nth-child(5){width:20%}
+.auditError{color:#ff9aa8}.auditOk{color:#81e6b4}
 </style>
 </head>
 <body>
@@ -878,7 +886,7 @@ body.coinAlt #altAutoControl{display:none!important}
  <div class="controls">
  <span id="connection" class="status">CHƯA KẾT NỐI</span>
  <label class="auto" id="autoWrap" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="enabled" type="checkbox" disabled><span id="autoLabel">AUTO BTC OFF</span></label><label class="auto altOnly" id="altAutoControl" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="altAutoToggle" type="checkbox" disabled><span id="altAutoLabel">AUTO MÃ OFF</span></label>
- <button class="link" type="button" id="openConfigBtn" hidden> Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button></div>
+ <button class="link" type="button" id="openConfigBtn" hidden> Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button><button class="link" type="button" id="openBotActivity">Nhật ký bot</button></div>
 </header>
 <section class="kpis">
  <div class="kpi"><div class="label">Ví</div><div id="wallet" class="value">—</div><div class="detail">USDT · Wallet</div></div>
@@ -1103,6 +1111,12 @@ body.coinAlt #altAutoControl{display:none!important}
  <th>Khối lượng</th><th>Entry</th><th>PnL mở</th><th>SL/TP</th><th>Xem</th></tr></thead>
  <tbody id="unifiedPositionsRows"><tr><td colspan="8">Chưa có dữ liệu</td></tr></tbody></table></div>
 </section>
+<dialog id="botActivityDialog" class="coinDialog botActivityDialog">
+ <div class="auditHeader"><h2>Nhật ký hoạt động bot · Live</h2><button type="button" id="closeBotActivity">Đóng</button></div>
+ <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
+ <p class="small" id="auditStatus" role="status">Chỉ ghi nhận sự kiện thực tế từ khi cập nhật. Không suy ra lệnh từ tín hiệu lịch sử trên chart. Mã ngoài BTC chỉ quét khi AUTO ON và không khóa.</p>
+ <div class="auditScroll"><table><thead><tr><th>Thời gian VN</th><th>Mã</th><th>Sự kiện</th><th>Chi tiết / lý do</th><th>Order / Signal ID</th></tr></thead><tbody id="auditRows"></tbody></table></div>
+</dialog>
 <dialog id="coinSettingsDialog" class="coinDialog">
  <h2 id="coinSettingsTitle">Cài đặt coin</h2>
  <div class="coinForm">
@@ -2263,6 +2277,34 @@ const unifiedUI=(()=>{
  el('altHistory').addEventListener('toggle',()=>{if(el('altHistory').open)readHistory();});
  refresh();setInterval(refresh,6500);
  return {refresh,choose,readSelected};
+})();
+</script>
+<script>
+(()=>{
+ const by=id=>document.getElementById(id),dialog=by('botActivityDialog'),symbol=by('auditSymbol'),filter=by('auditFilter');
+ let busy=false;
+ async function load(){
+  if(busy||!dialog.open)return;busy=true;
+  try{
+   const r=await fetch('/api/bot-activity?symbol='+encodeURIComponent(symbol.value),{cache:'no-store'}),data=await r.json();
+   if(!r.ok)throw Error(data.error||'Không đọc được nhật ký');
+   if(symbol.value==='ALL')for(const e of data.events)if(![...symbol.options].some(o=>o.value===e.symbol))symbol.add(new Option(e.symbol,e.symbol));
+   const list=by('auditRows');list.replaceChildren();
+   const rows=data.events.filter(e=>filter.value==='ALL'||(filter.value==='SIGNAL'?/SIGNAL|WARMUP|RESYNC/.test(e.type):filter.value==='ERROR'?/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type):/ENTRY|LIMIT|PROTECT|TP|FLAT|REVERSE/.test(e.type)));
+   for(const e of rows){
+    const tr=document.createElement('tr');
+    const detail=[e.message,e.side,e.orderType,e.quantity!=null?'KL '+e.quantity:'',e.price!=null?'Giá '+e.price:'',e.executedQty!=null?'Khớp '+e.executedQty:'',e.status,e.triggerPrice!=null?'Trigger '+e.triggerPrice:''].filter(Boolean).join(' · ');
+    const values=[new Date(e.at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}),e.symbol,e.type,detail,[e.orderId,e.clientId,e.signalId].filter(Boolean).join(' / ')];
+    for(const v of values){const td=document.createElement('td');td.textContent=v;tr.append(td);}
+    if(/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type))tr.children[2].className='auditError';
+    else if(/PROTECTED|FILLED/.test(e.type))tr.children[2].className='auditOk';
+    list.append(tr);
+   }
+   by('auditStatus').textContent=(rows.length?rows.length+' sự kiện':'Chưa có sự kiện phù hợp')+' · tối đa 500 gần nhất · lưu từ bản cập nhật này. Mã ngoài BTC chỉ quét khi AUTO ON và không khóa. '+(data.warnings||[]).join(' · ');
+  }catch(e){by('auditStatus').textContent=e.message;}finally{busy=false;}
+ }
+ by('openBotActivity').onclick=()=>{dialog.showModal();load();};by('closeBotActivity').onclick=()=>dialog.close();
+ by('refreshBotActivity').onclick=load;symbol.onchange=load;filter.onchange=load;setInterval(load,5000);
 })();
 </script>
 </body></html>

@@ -35,6 +35,7 @@ export class UnifiedPortfolio{
  log(symbol,type,message){
   this.events.push({at:this.clock(),symbol,type,message:String(message).slice(0,180)});
   this.events=this.events.slice(-40);
+  this.get(symbol)?.log(type,message);
  }
  approvedOthers(except){
   const list=[];
@@ -227,11 +228,15 @@ export class UnifiedPortfolio{
  }
  async handleSignal(symbol,signal,feedHealthy,quoteProvider=null){
   return this.serial(async()=>{
-   const s=this.get(symbol);
-   if(!s||!s.armed||s.halted||!feedHealthy)return;
-   if(this.clock()-Number(signal?.time)>2*60*1000)return;
-   await this.inspectPeers(symbol);
-   return s.signal(signal,feedHealthy,quoteProvider);
+   const s=this.get(symbol);if(!s||!signal)return;
+   s.auditSignal=signal;
+   try{
+    s.log('SIGNAL_DETECTED','OCC M15 '+signal.side+' · nến đóng '+signal.candleClose,{side:signal.side,triggerPrice:signal.triggerPrice,candleClose:signal.candleClose});
+    const reason=!s.armed?'AUTO OFF':s.halted?'Khóa an toàn':!feedHealthy?'Feed không khỏe':!signal.eligible?'Engine chưa đủ điều kiện':this.clock()-Number(signal.time)>120000?'Tín hiệu quá 120 giây':null;
+    if(reason){s.log('SIGNAL_SKIPPED',reason,{side:signal.side,reason});return;}
+    try{await this.inspectPeers(symbol);}catch(e){s.log('SIGNAL_SKIPPED','Kiểm tra liên mã: '+e.message);throw e;}
+    return await s.signal(signal,feedHealthy,quoteProvider);
+   }finally{s.auditSignal=null;}
   });
  }
  async warmup(symbol){
@@ -251,7 +256,7 @@ export class UnifiedPortfolio{
     if(!s.armed||s.halted)continue;
     try{
      let engine=this.engines.get(symbol);
-     if(!engine){await this.warmup(symbol);continue;}
+     if(!engine){await this.warmup(symbol);this.log(symbol,'WARMUP','Đồng bộ nến lịch sử; không giao dịch tín hiệu cũ');continue;}
      const now=this.clock();
      const bars=await this.publicGet('/fapi/v1/klines',{symbol,interval:'15m',limit:5});
      const recent=bars.filter(b=>Number(b?.[6])<now&&Number(b[0])>engine.lastCandleTime)
@@ -261,8 +266,7 @@ export class UnifiedPortfolio{
      }
      if(recent.length===1){
       const signal=engine.onCandle(recent[0],{live:true,observedAt:now});
-      if(signal?.eligible&&now>=signal.time&&now-signal.time<=2*60*1000)
-       await this.handleSignal(symbol,signal,true);
+      if(signal)await this.handleSignal(symbol,signal,true);
      }
     }catch(e){this.engines.delete(symbol);this.log(symbol,'SCAN_ERROR',e.message);}
    }

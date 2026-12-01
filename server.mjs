@@ -45,6 +45,7 @@ function statusEvent(s){
  liveSignalEngine.setHealthy(s.state==='live');
  if(s.state!=='live')liveSignalEngine.setRunning(false);
  else if(liveSignalEngine.ready)liveSignalEngine.setRunning(true);
+ browserFutures.log('FEED_STATUS',s.state+' · '+s.message);
  console.log(new Date().toISOString(),s.state,s.message);
 }
 const feed=new BinanceFeed({
@@ -55,8 +56,8 @@ const feed=new BinanceFeed({
  },
  onCandle(bar,opts){
   const signal=liveSignalEngine.onCandle(bar,opts);
-  if(signal?.eligible&&opts.live&&feed.healthy()&&browserFutures.armed)
-   portfolio.handleSignal('BTCUSDT',signal,true,
+  if(signal&&opts.live)
+   portfolio.handleSignal('BTCUSDT',signal,feed.healthy(),
     ()=>btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}))
     .catch(e=>console.error('Futures AUTO:',e.message));
  },
@@ -290,6 +291,20 @@ const server=createServer(async(req,res)=>{
    "default-src 'none'; script-src https://s3.tradingview.com; style-src 'unsafe-inline'; "+
    "img-src https: data:; font-src https: data:; frame-src https:; connect-src https: wss:; object-src 'none'");
   return res.end(tradingViewReferenceHtml);
+ }
+ if(req.method==='GET'&&new URL(req.url,'http://localhost').pathname==='/api/bot-activity'){
+  res.setHeader('Content-Type','application/json;charset=utf-8');res.setHeader('Cache-Control','no-store');
+  try{
+   const u=new URL(req.url,'http://localhost'),symbol=u.searchParams.get('symbol')||'ALL';
+   if(symbol!=='ALL'&&!validSymbol(symbol))throw Error('Mã không hợp lệ');
+   const file=resolve(dir,'bot-activity.jsonl'),events=[];
+   for(const path of [file+'.previous',file]){
+    let raw;try{raw=readFileSync(path,'utf8');}catch(e){if(e.code==='ENOENT')continue;throw e;}
+    for(const line of raw.split('\n')){if(!line)continue;try{const event=JSON.parse(line);if(symbol==='ALL'||event.symbol===symbol)events.push(event);}catch{}}
+   }
+   const warnings=[...portfolio.sessions()].filter(([,s])=>s.auditWriteError).map(([symbol,s])=>symbol+': '+s.auditWriteError);
+   return res.end(JSON.stringify({events:events.slice(-500).reverse(),warnings}));
+  }catch(e){res.writeHead(500);return res.end(JSON.stringify({error:e.message}));}
  }
  if(new URL(req.url,'http://localhost').pathname==='/api/unified/status'){
   res.setHeader('Content-Type','application/json;charset=utf-8');

@@ -1,7 +1,7 @@
 // Browser-based BTCUSDT connection; credentials exist only in server memory.
 // Futures thật auto-trade is an opt-in isolated executor; production order placement remains gated.
 import {randomBytes} from 'node:crypto';
-import {existsSync,readFileSync,writeFileSync,mkdirSync,renameSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync,mkdirSync,renameSync,appendFileSync,statSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {FuturesTransport} from './futures-transport.mjs';
 import {validateLiveConfig,floorStep,previewLiveSizing} from './futures-sizing.mjs';
@@ -58,7 +58,27 @@ export class BrowserFutures{
    this.halted=true;this.error='Có lệnh Futures thật chưa đối soát sau lần chạy trước. Kiểm tra Binance Futures thật trước khi tạo lệnh mới.';
   }
  }
- log(type,message){this.events.push({at:Date.now(),type,message:String(message).slice(0,400)});this.events=this.events.slice(-50);}
+ log(type,message,details={}){
+  const clean=value=>{
+   let out=String(value??'');
+   for(const secret of [this.api?.key,this.api?.secret])if(typeof secret==='string'&&secret.length>=8)out=out.split(secret).join('[REDACTED]');
+   return out.replace(/(signature|api[_-]?key|api[_-]?secret|x-mbx-apikey)([=:]\s*)[^&\s,]+/gi,'$1$2[REDACTED]').slice(0,800);
+  };
+  const context=this.auditSignal||this.pendingLimit||null;
+  const event={at:Date.now(),symbol:this.symbol,type:clean(type),message:clean(message),
+   signalId:context?.id||context?.signalId||null,barTime:context?.barTime||context?.signalBarTime||null};
+  for(const key of ['side','orderType','quantity','price','orderId','clientId','status','executedQty','reason','triggerPrice','candleClose','expiresAt']){
+   const v=details[key];if(typeof v==='number'&&Number.isFinite(v))event[key]=v;else if(typeof v==='string')event[key]=clean(v);
+  }
+  this.events.push(event);this.events=this.events.slice(-50);
+  try{
+   const file=resolve(this.dir,'bot-activity.jsonl');
+   mkdirSync(this.dir,{recursive:true,mode:0o700});
+   if(existsSync(file)&&statSync(file).size>=4*1024*1024)renameSync(file,file+'.previous');
+   appendFileSync(file,JSON.stringify(event)+'\n',{encoding:'utf8',mode:0o600});
+   this.auditWriteError=null;
+  }catch(e){this.auditWriteError='Không lưu được nhật ký bot';}
+ }
  // Diagnostic only. Never let a log write interrupt a partially executed reversal.
  markReversal(stage,info={}){
   this.lastReversal={...this.lastReversal,...info,stage,updatedAt:Date.now()};
@@ -870,7 +890,8 @@ export class BrowserFutures{
   throw Error('Binance chưa giải phóng ký quỹ sau khi xác nhận FLAT');
  }
  async signal(signal,feedHealthy,quoteProvider=null){
-  if(!this.armed||this.busy||this.halted||this.pendingLimit||this.environment!=='production'||!feedHealthy||!signal?.side)return;
+  const blocked=!this.armed?'AUTO OFF':this.busy?'Bot đang xử lý':this.halted?'Khóa an toàn':this.pendingLimit?'LIMIT đang chờ':this.environment!=='production'?'Chưa kết nối production':!feedHealthy?'Feed chưa đồng bộ':!signal?.side?'Thiếu chiều tín hiệu':null;
+  if(blocked){this.log('SIGNAL_SKIPPED',blocked,{side:signal?.side});return;}
   const existing=this.activeProtection;
   // Resuming a protected trade must not silently disable the explicit
   // reverseOnSignal toggle. Watch-only applies only when reverse is OFF.
@@ -969,12 +990,14 @@ this.lastEntryTiming={barTime:signal.barTime,
  signalObservedAt:Number(signal.observedAt)||null,sentAt,ackAt:null,
  signalToSendMs:Number.isFinite(signalTime)?Math.max(0,sentAt-signalTime):null,
  exchangeAckMs:null};
+this.log('ENTRY_SENDING','Gửi MARKET '+signal.side+' '+plan.qtyBTC+' '+this.symbol,{side:signal.side,orderType:'MARKET',quantity:plan.qtyBTC,price:quotePrice,clientId});
 this.log('ENTRY_REQUEST_TIMING','M15 '+new Date(signal.barTime).toISOString()+
  ' · sau mở nến '+this.lastEntryTiming.signalToSendMs+' ms (gồm kiểm tra Binance)');
    const response=await this.api.post('/fapi/v1/order',{symbol:this.symbol,
     side:signal.side==='LONG'?'BUY':'SELL',positionSide:'BOTH',type:'MARKET',
     quantity:String(plan.qtyBTC),newClientOrderId:clientId,newOrderRespType:'RESULT'});
    if(!response?.orderId)throw Error('Binance không xác nhận orderId Entry');
+   this.log('ENTRY_ACK','Binance trả Order ID; ACK chưa đồng nghĩa khớp đủ',{orderId:String(response.orderId),clientId,status:String(response.status||'UNKNOWN'),executedQty:Number(response.executedQty),orderType:'MARKET'});
    const ackAt=Date.now();
    this.lastEntryTiming.ackAt=ackAt;
    this.lastEntryTiming.exchangeAckMs=Math.max(0,ackAt-sentAt);
@@ -996,7 +1019,7 @@ this.log('ENTRY_REQUEST_TIMING','M15 '+new Date(signal.barTime).toISOString()+
     role:'ENTRY',side:signal.side==='LONG'?'BUY':'SELL'});}
    catch(e){this.log('HISTORY_FAILED','Entry đã bảo vệ nhưng chưa ghi lịch sử: '+e.message);}
 this.error=null;
-this.log('PROTECTED','Futures thật entry '+response.orderId+' có SL và '+result.tps.length+' TP trên sàn; chờ vị thế đóng');
+this.log('PROTECTED','Entry đã xác minh và có SL/TP trên Binance; chờ vị thế đóng',{orderId:String(response.orderId),clientId,side:signal.side,orderType:'MARKET'});
 this.recordVerifiedSignal({orderId:response.orderId,clientId,signal});
 this.notifySquareProtected(result);
 }catch(e){
