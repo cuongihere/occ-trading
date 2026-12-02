@@ -17,6 +17,8 @@ import {syncOCCLiveHistory} from './futures-live-history.mjs';
 import {installLimitEntry,readVerifiedLimit} from './futures-limit-entry.mjs';
 import {installProtectionRepair} from './futures-protection-repair.mjs';
 import {symbolExecutionFilters} from './futures-symbol-filters.mjs';
+import {readReversalIntent,isReversalIntent,reversalProtection,verifyReversalAlgos,
+ finishReversalClose} from './futures-reversal-recovery.mjs';
 
 const DEFAULT={side:'BOTH',marginUSDT:20,leverage:5,slPercent:1,tpMode:'Percent',
  tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false};
@@ -277,6 +279,14 @@ export class BrowserFutures{
   const p=matching[0]??null;
   const positionBTC=p?Number(p.positionAmt):0; // An absent V3 record means FLAT.
   if(!Number.isFinite(positionBTC))throw Error('Binance /fapi/v3/positionRisk: số lượng BTC không hợp lệ');
+  // Keep the independent account evidence for mutation-sensitive settlement.
+  // Missing/blank values must not become a false zero via Number(null/'').
+  const validAmount=value=>['string','number'].includes(typeof value)&&
+   String(value).trim()!==''&&Number.isFinite(Number(value));
+  const ownAccount=Array.isArray(account.positions)?account.positions.filter(x=>x?.symbol===this.symbol):[];
+  const accountPositionBTC=ownAccount.length===1&&ownAccount[0].positionSide==='BOTH'&&
+   validAmount(ownAccount[0].positionAmt)?Number(ownAccount[0].positionAmt):null;
+  const positionSourcesAgree=accountPositionBTC!==null&&(!p||validAmount(p.positionAmt))&&accountPositionBTC===positionBTC;
   const leverage=Number(c.leverage);
   if(!Number.isInteger(leverage)||leverage<=0)
    throw Error('Binance /fapi/v1/symbolConfig: đòn bẩy BTCUSDT không hợp lệ');
@@ -292,7 +302,7 @@ export class BrowserFutures{
     x=>x.symbol!==this.symbol&&Number(x.positionAmt)!==0&&
      !new Set(this.managedOtherSymbols()).has(x.symbol)),
    hasUnknownOrders:orders.length>0||algos.length>0,
-   positionBTC,entryPrice:p?Number(p.entryPrice)||0:0,availableUSDT,walletUSDT,
+   positionBTC,accountPositionBTC,positionSourcesAgree,entryPrice:p?Number(p.entryPrice)||0:0,availableUSDT,walletUSDT,
    totalWalletUSDT:Number.isFinite(totalWallet)?totalWallet:walletUSDT,
    equityUSDT:Number.isFinite(totalMargin)?totalMargin:walletUSDT+(Number.isFinite(totalUnrealized)?totalUnrealized:0),
    unrealizedUSDT:Number.isFinite(totalUnrealized)?totalUnrealized:unrealizedBTC,
@@ -438,7 +448,8 @@ export class BrowserFutures{
   if(!this.api||this.armed||!this.halted||this.activeProtection)return false;
   this.recoveryStatus='checking';this.lastRecoveryCheck=Date.now();
   try{
-   await this.reconcileVerifiedClosedPosition();
+   if(isReversalIntent(readReversalIntent(this)))await this.reconcileInterruptedReversal();
+   else await this.reconcileVerifiedClosedPosition();
    return true;
   }catch(e){
    this.recoveryStatus='manual_required';
@@ -447,8 +458,22 @@ export class BrowserFutures{
    return false;
   }
  }
- // Explicit one-click recovery. May reconnect a saved DPAPI key, but may never
- // bypass an open position/order, change Binance orders or auto-enable trades.
+ // Explicit recovery may cancel exactly verified, orphaned OCC protection.
+ // It never replays an entry/close, bypasses an open position or enables AUTO.
+ async reconcileInterruptedReversal({internalLock=false}={}){
+  if(!this.api||this.environment!=='production'||this.armed||this.pendingLimit||
+     (this.busy&&!internalLock))throw Error('Tắt AUTO và đối soát LIMIT trước khi khôi phục đảo chiều '+this.symbol);
+  if(!internalLock)this.busy=true;
+  try{
+   await finishReversalClose(this,this.activeProtection||this.previousProtection,
+    readReversalIntent(this),{recovering:true});
+   this.halted=false;this.error=null;
+   this.recoveryStatus='recovered';this.lastRecoveryCheck=Date.now();
+   this.markReversal('RECOVERED_FLAT',{reason:'Đã dọn SL/TP cũ; AUTO OFF, không phát lại tín hiệu đảo chiều'});
+   this.log('REVERSE_RECOVERED','Đã đối soát lệnh đóng và dọn SL/TP '+this.symbol+'; AUTO vẫn OFF.');
+   return this.snapshot();
+  }finally{if(!internalLock)this.busy=false;}
+ }
  async checkBinanceAndReconcile(){
   if(this.busy||this.connecting)throw Error('Đang kết nối hoặc xử lý lệnh; chưa thể đối soát');
   if(this.armed)throw Error('Nhấn OFF trước khi đối soát vị thế '+this.symbol);
@@ -465,7 +490,9 @@ export class BrowserFutures{
     await this.monitorPendingLimit({cancelNow:true,allowClosedPosition:true});
     if(!this.activeProtection)await this.reconcileFlat({internalLock:true});
     else throw Error('LIMIT '+this.symbol+' đã khớp và có STOP/TP; kiểm tra vị thế Binance trước khi bật lại AUTO');
-   }else if(this.halted&&this.previousProtection?.phase==='PROTECTED')
+   }else if(isReversalIntent(readReversalIntent(this)))
+    await this.reconcileInterruptedReversal({internalLock:true});
+   else if(this.halted&&this.previousProtection?.phase==='PROTECTED')
     await this.reconcileVerifiedClosedPosition({internalLock:true});
    else await this.reconcileFlat({internalLock:true});
    if(this.symbol==='BTCUSDT')await this.refreshRealHistory({force:true});
@@ -890,6 +917,7 @@ export class BrowserFutures{
  async reverseManagedPosition(signal){
   const managed=this.activeProtection;
   if(!managed?.entry||!managed?.stop||!Array.isArray(managed.tps))throw Error('Missing managed position checkpoint');
+  const owned=reversalProtection(this,managed);
   const from=managed.entry.side,to=signal.side;
   if(from===to)return false;
   const a=await this.inspect(),amt=a.positionBTC;
@@ -901,8 +929,7 @@ export class BrowserFutures{
   const qty=floorStep(Math.abs(amt),this.filters.stepSize);
   if(qty<this.filters.minQty||Math.abs(qty-Math.abs(amt))>1e-9||
      qty>Number(managed.entry.qty)+1e-9)throw Error('Invalid remaining reduceOnly BTC quantity');
-  const algo=await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol});
-  if(!Array.isArray(algo))throw Error('Cannot verify open Algo orders');
+  const algo=verifyReversalAlgos(this,owned,await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol}));
   const ids=new Set([managed.stop.id,...managed.tps.map(x=>x.id)].map(String));
   const statuses=new Set(['NEW','ACCEPTED','PENDING_NEW']);
   const active=algo.filter(x=>x?.symbol===this.symbol);
@@ -917,39 +944,22 @@ export class BrowserFutures{
    throw Error('Original TP orders are not verified reduceOnly');
   const closeId=(this.symbol==='BTCUSDT'?'OCCBTC-':'OCCM-')+randomBytes(7).toString('hex');
   // Checkpoint BEFORE any network mutation; unknown close or cancel outcome halts.
-  this.saveIntent({phase:'REVERSE_CLOSE_SENDING',oldClientId:managed.entry.clientPrefix,
-    oldEntryId:String(managed.entry.orderId),closeId,qty,targetSide:to,barTime:signal.barTime,at:Date.now()});
-  this.log('REVERSE_CLOSE','Đang đóng '+qty+' BTC '+from+' bằng reduceOnly trước khi đảo sang '+to);
+  const closeIntent={phase:'REVERSE_CLOSE_SENDING',symbol:this.symbol,oldClientId:managed.entry.clientPrefix,
+    oldEntryId:String(managed.entry.orderId),closeId,qty,fromSide:from,targetSide:to,barTime:signal.barTime,at:Date.now()};
+  this.saveIntent(closeIntent);
+  this.log('REVERSE_CLOSE','Đang đóng '+qty+' '+this.symbol+' '+from+' bằng reduceOnly trước khi đảo sang '+to);
   const ack=await this.api.post('/fapi/v1/order',{symbol:this.symbol,positionSide:'BOTH',
    side:from==='LONG'?'SELL':'BUY',type:'MARKET',reduceOnly:'true',quantity:String(qty),
    newClientOrderId:closeId,newOrderRespType:'RESULT'});
   if(!ack?.orderId||ack.status!=='FILLED')throw Error('Reduce-only close not confirmed FILLED');
+  const confirmed={...closeIntent,phase:'REVERSE_CLOSE_FILLED',closeOrderId:String(ack.orderId),at:Date.now()};
+  this.saveIntent(confirmed);
   // Optional SQLite writes must never strand an exchange-confirmed close.
   try{this.registerRealOrder({orderId:ack.orderId,groupId:managed.entry.clientPrefix,
    clientId:closeId,role:'REVERSE',side:from==='LONG'?'SELL':'BUY'});}
   catch(e){this.log('REVERSE_HISTORY_FAILED','Đã đóng '+from+
    ' nhưng chưa ghi được lịch sử: '+e.message);}
-  const flat=await this.inspect();
-  if(flat.positionBTC!==0)throw Error('Binance did not confirm BTCUSDT FLAT');
-  const remaining=await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol});
-  if(!Array.isArray(remaining)||remaining.some(o=>o.symbol!==this.symbol||!ids.has(String(o.algoId))))
-   throw Error('Unrecognized Algo remains after FLAT; do not cancel unknown orders');
-  // Snapshot the list: a mock or shared adapter may mutate it on DELETE.
-  for(const o of [...remaining]){
-   this.saveIntent({phase:'REVERSE_ALGO_CLEARING',closeId,oldClientId:managed.entry.clientPrefix,
-    removingAlgoId:String(o.algoId),at:Date.now()});
-   await this.api.del('/fapi/v1/algoOrder',{symbol:this.symbol,algoId:o.algoId});
-  }
-  const clean=await this.inspect();
-  if(clean.positionBTC!==0||clean.openOrders!==0||clean.openAlgos!==0)
-   throw Error('Old BTCUSDT orders not fully cleared');
-  new ProtectionCheckpoint(this.protectionPath).save({
-   phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false
-  });
-  this.saveIntent({phase:'CLEARED',at:Date.now()});
-  this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;
-  this.log('REVERSE_FLAT','Đã đóng vị thế cũ và dọn SL/TP; Binance xác nhận FLAT');
-  return clean;
+  return finishReversalClose(this,managed,confirmed);
  }
  // Previous position is already FLAT. Only signed READS are retried;
  // no second quote dependency and no blind retry of a submitted entry.
@@ -957,6 +967,9 @@ export class BrowserFutures{
   for(let attempt=0;attempt<6;attempt++){
    if(!this.armed||!this.config.reverseOnSignal)
     throw Error('AUTO/đảo chiều đã OFF trước khi mở vị thế ngược');
+   if(account.positionBTC!==0||account.accountPositionBTC!==0||account.positionSourcesAgree!==true||
+      account.hasUnknownOrders||account.hasOtherPositions)
+    throw Error('Trong lúc đợi ký quỹ, Binance không còn FLAT và sạch lệnh');
    try{
     const plan=draftProtectedOrder({side,account,filters:this.filters,quotePrice},this.config);
     return {account,plan};
@@ -966,7 +979,8 @@ export class BrowserFutures{
     this.log('REVERSE_MARGIN_WAIT','Binance chưa giải phóng đủ availableBalance, lần '+(attempt+1)+'/6');
     await this.reverseSettleWait(200);
     account=await this.inspect(); // exchange READ ONLY
-    if(account.positionBTC!==0||account.hasUnknownOrders||account.hasOtherPositions)
+    if(account.positionBTC!==0||account.accountPositionBTC!==0||account.positionSourcesAgree!==true||
+       account.hasUnknownOrders||account.hasOtherPositions)
      throw Error('Trong lúc đợi ký quỹ, Binance không còn FLAT và sạch lệnh');
    }
   }

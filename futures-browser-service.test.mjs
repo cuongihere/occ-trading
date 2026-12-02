@@ -20,7 +20,8 @@ function fake({flatRiskRows=false,brokenConfig=false,failStop=false,leverage=5,l
   async syncClock(){calls.push('time');},
   async get(path,p={}){
    calls.push({method:'GET',path,p});
-   if(path==='/fapi/v2/account')return {canTrade:true,totalWalletBalance:'800',totalMarginBalance:'812',totalUnrealizedProfit:'12',totalInitialMargin:'60',assets:[{asset:'USDT',walletBalance:'800',availableBalance:'800'}]};
+   if(path==='/fapi/v2/account')return {canTrade:true,totalWalletBalance:'800',totalMarginBalance:'812',totalUnrealizedProfit:'12',totalInitialMargin:'60',assets:[{asset:'USDT',walletBalance:'800',availableBalance:'800'}],
+    positions:[{symbol:'BTCUSDT',positionSide:'BOTH',positionAmt:String(position.qty)}]};
    if(path==='/fapi/v1/positionSide/dual')return mode;
    if(path==='/fapi/v1/symbolConfig')return brokenConfig?[]:[{symbol:'BTCUSDT',marginType:'ISOLATED',leverage:leverageState.value}];
    if(path==='/fapi/v3/positionRisk')return flatRiskRows&&position.qty===0?[]:[{symbol:'BTCUSDT',positionSide:'BOTH',positionAmt:String(position.qty),entryPrice:position.qty?'77000':'0'}];
@@ -33,7 +34,7 @@ function fake({flatRiskRows=false,brokenConfig=false,failStop=false,leverage=5,l
    if(path==='/fapi/v1/ticker/price')return {symbol:'BTCUSDT',price:'77000'};
    if(path==='/fapi/v1/order'){
     if(limit.order&&String(p.orderId)===String(limit.order.orderId))return {...limit.order};
-    if(limit.close&&String(p.orderId)===String(limit.close.orderId))return {...limit.close};
+    if(limit.close&&(String(p.orderId)===String(limit.close.orderId)||p.origClientOrderId===limit.close.clientOrderId))return {...limit.close};
     const entry=calls.filter(x=>x.method==='POST'&&x.path==='/fapi/v1/order'&&x.p.reduceOnly!=='true').at(-1)?.p;
     return {symbol:'BTCUSDT',side:entry?.side||'BUY',positionSide:'BOTH',
      status:'FILLED',type:'MARKET',executedQty:'.032',avgPrice:'77000',orderId:position.entryOrderId,
@@ -58,7 +59,7 @@ function fake({flatRiskRows=false,brokenConfig=false,failStop=false,leverage=5,l
     if(p.reduceOnly==='true'){
      position.qty=0;
      limit.close={symbol:'BTCUSDT',orderId:999,clientOrderId:p.newClientOrderId,
-      type:'MARKET',status:'FILLED',reduceOnly:true,executedQty:p.quantity,
+      type:'MARKET',status:'FILLED',reduceOnly:true,origQty:p.quantity,executedQty:p.quantity,
       side:p.side,positionSide:'BOTH'};
      return {orderId:999,status:'FILLED'};
     }
@@ -694,6 +695,45 @@ test('Unknown reduceOnly close outcome cannot send opposing Entry and leaves old
  assert.equal(fx.calls.filter(x=>x.method==='POST').length,before);
 });
 
+for(const lag of [1,20])test('BTC reversal position settlement lag '+lag+' keeps close idempotent and orphan cleanup recoverable',async t=>{
+ const dir=tmp(t),fx=fake(),svc=new BrowserFutures({dataDir:dir,
+  transportFactory:()=>fx.api,credentialVault:makeVault(dir)});
+ await svc.connect(creds);svc.saveConfig({marginUSDT:500,leverage:5,reverseOnSignal:true});
+ await svc.arm('CHAP NHAN BTC FUTURES',77000);await svc.signal({side:'LONG',barTime:900000},true);
+ const oldIds=fx.algo.map(row=>String(row.algoId)),get=fx.api.get.bind(fx.api);
+ let remaining=lag;
+ fx.api.get=async(path,p={})=>{
+  const result=await get(path,p);
+  if(path==='/fapi/v3/positionRisk'&&fx.limit.close&&fx.position.qty===0&&remaining-->0)
+   return [{symbol:'BTCUSDT',positionSide:'BOTH',positionAmt:'0.032',entryPrice:'77000'}];
+  return result;
+ };
+ svc.reverseSettleWait=async()=>{};
+ await svc.signal({side:'SHORT',barTime:1800000},true);
+ const closes=()=>fx.calls.filter(c=>c.method==='POST'&&c.path==='/fapi/v1/order'&&c.p.reduceOnly==='true');
+ assert.equal(closes().length,1);
+ if(lag===1){
+  assert.equal(svc.halted,false,svc.error);assert.equal(fx.position.qty,-.032);
+  assert.equal(svc.activeProtection.entry.side,'SHORT');
+  assert.deepEqual(fx.calls.filter(c=>c.method==='DELETE').map(c=>String(c.p.algoId)),oldIds);
+ }else{
+  assert.equal(svc.halted,true);assert.equal(fx.position.qty,0);
+  assert.equal(fx.calls.filter(c=>c.method==='DELETE').length,0);
+  assert.equal(fx.algo.length,4);
+  remaining=0;svc.disarm();
+  // Exchange already expired the close-all STOP; the three old TPs remain.
+  fx.algo.splice(fx.algo.findIndex(row=>row.orderType==='STOP_MARKET'),1);
+  const posts=fx.calls.filter(c=>c.method==='POST').length;
+  await svc.checkBinanceAndReconcile();
+  assert.equal(svc.halted,false,svc.error);assert.equal(svc.armed,false);
+  assert.equal(svc.activeProtection,null);assert.equal(fx.algo.length,0);
+  assert.equal(fx.calls.filter(c=>c.method==='DELETE').length,3);
+  assert.equal(fx.calls.filter(c=>c.method==='POST').length,posts,'Recovery does not replay the missed SHORT');
+  assert.equal(JSON.parse(readFileSync(svc.intentPath,'utf8')).phase,'CLEARED');
+ }
+ assert.equal(closes().length,1,'Neither settlement nor reconciliation resends the close');
+});
+
 test('Opposite SHORT is sent after the LONG close even if the aggTrade quote turns stale during close',async t=>{
  const dir=tmp(t),fx=fake(),svc=new BrowserFutures({dataDir:dir,
   transportFactory:()=>fx.api,credentialVault:makeVault(dir)});
@@ -722,22 +762,24 @@ test('Read-only balance settlement retries after LONG close, then opens SHORT ex
  await svc.connect(creds);svc.saveConfig({marginUSDT:500,leverage:5,reverseOnSignal:true});
  await svc.arm('CHAP NHAN BTC FUTURES',77000);
  await svc.signal({side:'LONG',barTime:900000},true);
- let stale=0;
+ let stale=0,settlementWaits=0;
  const get=fx.api.get.bind(fx.api);
  fx.api.get=async(path,p={})=>{
   const data=await get(path,p);
   if(path==='/fapi/v2/account'&&fx.position.qty===0&&
-    fx.calls.some(c=>c.method==='POST'&&c.p?.reduceOnly==='true')&&stale++<3)
+    fx.calls.some(c=>c.method==='POST'&&c.p?.reduceOnly==='true')&&settlementWaits<2){
+   stale++;
    return {...data,assets:[{...data.assets[0],availableBalance:'2'}]};
+  }
   return data;
  };
- svc.reverseSettleWait=async()=>{}; // no timer in test
+ svc.reverseSettleWait=async()=>{settlementWaits++;}; // Model settlement time, not incidental GET count.
  await svc.signal({side:'SHORT',barTime:1800000},true);
  const orders=fx.calls.filter(c=>c.method==='POST'&&c.path==='/fapi/v1/order');
  assert.deepEqual(orders.map(c=>c.p.side),['BUY','SELL','SELL']);
  assert.equal(orders[1].p.reduceOnly,'true');
  assert.equal(orders[2].p.reduceOnly,undefined);
- assert.ok(stale>=4);
+ assert.ok(stale>=1);assert.equal(settlementWaits,2);
  assert.equal(svc.snapshot().halted,false);
  assert.equal(svc.snapshot().lastReversal.stage,'PROTECTED');
  assert.ok(svc.snapshot().events.some(x=>x.type==='REVERSE_MARGIN_WAIT'));
