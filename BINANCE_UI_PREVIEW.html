@@ -950,6 +950,7 @@ body.coinAlt #altAutoControl{display:none!important}
   </details>
   <div class="apiActions"><button id="openApiBtn" type="button" class="minor">API</button><button id="apiDisconnect">Ngắt</button><button id="apiForget" class="minor" title="Xóa API đã lưu">Xóa</button><button id="apiReconcile" class="minor">Kiểm tra</button></div>
   <div id="apiError" class="message" role="status"></div>
+  <div id="reconcileStatus" class="message" role="status"></div>
   <div class="small" id="lastSync">Dữ liệu tài khoản sẽ tự cập nhật.</div>
  
  </div>
@@ -1390,17 +1391,6 @@ $('apiForget').onclick=async()=>{
  catch(e){$('apiError').textContent=e.message;}
  await refreshLive();
 };
-$('apiReconcile').onclick=async()=>{
- const button=$('apiReconcile');button.disabled=true;
- $('apiError').textContent='Đang kết nối/đọc lại vị thế và SL/TP từ Binance…';
- try{
-  await request('reconcile');
-  $('apiError').textContent='Đã xác minh BTCUSDT FLAT và không còn SL/TP OCC treo; AUTO vẫn OFF.';
- }catch(e){
-  $('apiError').textContent='Không mở khóa: '+e.message;
- }
- finally{await refreshLive();}
-};
 $('enabled').onchange=async()=>{
  const wantsOn=$('enabled').checked;autoBusy=true;$('enabled').disabled=true;
  try{
@@ -1447,7 +1437,7 @@ async function refreshLive(){
   $('apiStatusText').textContent=s.connected?'Đã kết nối':s.error?'Lỗi API · nhấn Kiểm tra / mở khóa để thử lại':s.credentialSaved?'Đã lưu API · đang thử kết nối':'Chưa có API';
   $('savedInfo').textContent=s.credentialSaved?'DPAPI Windows ✓':'Chưa lưu khóa';
   $('rememberApi').checked=s.credentialSaved||$('rememberApi').checked;
-  $('apiError').textContent=s.error?('Cần kiểm tra: '+s.error):$('apiError').textContent;
+  unifiedUI.updateBtcStatus(s);
   $('enabled').checked=!!s.armed;
   const pending=s.pendingLimit;
   $('cancelLimit').hidden=!pending;
@@ -1525,14 +1515,6 @@ const rev=s.lastReversal;
   // Allow a manual API reconnect with the Windows DPAPI key even if startup failed.
   repairConnected=!!s.connected;
   if(!$('repairProtection').hidden)$('repairProtection').disabled=repairBusy||s.busy||!s.connected;
-  $('apiReconcile').disabled=s.armed||s.busy||(!s.connected&&!s.credentialSaved);
-  if(!s.halted&&s.recoveryStatus==='recovered'&&!s.armed){
-   $('apiReconcile').textContent='Đã đối soát · Kiểm tra lại';
-  }else $('apiReconcile').textContent=s.connected?'Kiểm tra & dọn SL/TP OCC':'Kết nối lại / kiểm tra';
-  if(s.recoveryStatus==='checking')$('apiError').textContent='Đang xác minh vị thế và các lệnh SL/TP thực tế trên Binance…';
-  else if(s.recoveryStatus==='recovered'&&!s.halted){
-   $('apiError').textContent='Đã xác minh BTCUSDT FLAT, dọn lệnh OCC còn treo và mở khóa; AUTO vẫn OFF.';
-  }
   $('lastSync').textContent=s.lastAccountSync?'Đồng bộ tài khoản: '+vn(s.lastAccountSync):'Chưa có đồng bộ tài khoản.';
   $('historySyncStatus').textContent=s.historyError?
    'Lịch sử còn thiếu dữ liệu: '+s.historyError:
@@ -2029,8 +2011,88 @@ const unifiedUI=(()=>{
  const el=id=>document.getElementById(id);
  let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0,watchSignature='';
  const pendingAuto=new Set();
+ let btcStatus=null,altActionMessage='';
+ const pendingReconcile=new Set(),reconcileMessages=new Map();
  const current=()=>model?.rows?.find(row=>row.symbol===selected)||null;
- const msg=text=>{el('altActionStatus').textContent=String(text||'');};
+ const msg=text=>{altActionMessage=String(text||'');renderReconcile();};
+ function renderReconcile(){
+  const row=current(),btc=selected==='BTCUSDT';
+  const state=btc?btcStatus||row:row;
+  const pending=pendingReconcile.has(selected);
+  const disabled=!state||pending||state.armed||state.busy||(!state.connected&&!btcStatus?.credentialSaved);
+  const button=el('apiReconcile');
+  button.disabled=disabled;el('altReconcile').disabled=disabled;
+  button.textContent='Đối soát '+selected;
+  el('altReconcile').textContent=button.textContent;
+  const last=reconcileMessages.get(selected);
+  const account=state?.account;
+  const clean=account&&(account.positionBTC??account.positionQty)===0&&account.openOrders===0&&account.openAlgos===0;
+  let feedback='';
+  if(pending||state?.recoveryStatus==='checking')feedback='Đang đối soát '+selected+' với Binance…';
+  else if(last?.failed)feedback=last.text;
+  else if(state?.error)feedback=selected+' · '+state.error;
+  else if(clean&&!state.halted&&!state.armed&&!state.pendingLimit){
+   if(last)feedback=last.text;
+   else if(state?.recoveryStatus==='recovered'&&state.lastRecoveryCheck)
+    feedback='Đã đối soát '+selected+' lúc '+vn(state.lastRecoveryCheck)+'.';
+  }
+  const status=el('reconcileStatus'),altStatus=el('altActionStatus');
+  const details=btc?'':[feedback,altActionMessage].filter(Boolean).join(' · ');
+  if(status.textContent!==feedback)status.textContent=feedback;
+  if(altStatus.textContent!==details)altStatus.textContent=details;
+ }
+ function updateBtcStatus(status){btcStatus=status;renderReconcile();}
+ function autoBlockReason(row){
+  if(pendingAuto.has(row.symbol)||row.busy)return 'Đang xử lý '+row.symbol;
+  if(row.armed)return '';
+  if(row.pendingLimit)return 'Còn LIMIT chờ · cần đối soát';
+  if(row.halted)return 'Đang khóa · cần đối soát '+row.symbol;
+  const shared=model?.rows?.find(item=>item.symbol==='BTCUSDT');
+  if(!shared?.connected)return 'Cần kết nối API Binance Futures';
+  if(!row.market?.ready)return 'Chờ dữ liệu WebSocket đồng bộ';
+  return '';
+ }
+ async function toggleAuto(symbol,on){
+  const row=model?.rows?.find(item=>item.symbol===symbol);
+  if(!row||row.armed===on||autoBlockReason(row)){render();return;}
+  pendingAuto.add(symbol);render();
+  try{
+   if(symbol==='BTCUSDT'){
+    const toggle=el('enabled');
+    if(toggle.disabled)throw Error('BTCUSDT chưa sẵn sàng; kiểm tra kết nối và cấu hình');
+    toggle.checked=on;await toggle.onchange();
+   }else if(!on){await control('off',{symbol});}
+   else{
+    const warning='BẬT AUTO '+symbol+' FUTURES TIỀN THẬT theo OCC, có thể mất vốn?'+(row.config?.reverseOnSignal?' Đảo chiều MARKET đang ON.':'');
+    if(!confirm(warning))return;
+    const expected='CHAP NHAN '+symbol+' FUTURES';
+    if(prompt('Nhập '+expected+':')!==expected)throw Error('Chưa xác nhận');
+    await control('on',{symbol,confirmation:expected});
+   }
+  }catch(e){alert(symbol+': '+e.message);}
+  finally{
+   try{await refresh();}
+   finally{pendingAuto.delete(symbol);render();}
+  }
+ }
+ async function reconcileSelected(){
+  const symbol=selected;
+  if(el('apiReconcile').disabled||pendingReconcile.has(symbol))return;
+  if(symbol!=='BTCUSDT'&&!confirm('Đối soát '+symbol+' với Binance? AUTO phải OFF.'))return;
+  pendingReconcile.add(symbol);reconcileMessages.delete(symbol);renderReconcile();
+  try{
+   const {result}=await control('reconcile',{symbol});
+   if(result?.symbol!==symbol||result.recoveryStatus!=='recovered'||result.halted||result.armed)
+    throw Error('Chưa xác nhận được kết quả đối soát cho '+symbol);
+   const flat=result.account?.positionBTC===0&&result.account?.openOrders===0&&result.account?.openAlgos===0;
+   const text='Đã đối soát '+symbol+' lúc '+vn(result.lastRecoveryCheck||Date.now())+(flat?' · FLAT, sạch lệnh.':'.');
+   reconcileMessages.set(symbol,{text});
+  }catch(e){reconcileMessages.set(symbol,{failed:true,text:'Chưa đối soát được '+symbol+' · '+e.message});}
+  finally{
+   try{await refresh();if(selected===symbol)await (symbol==='BTCUSDT'?refreshLive():readSelected());}
+   finally{pendingReconcile.delete(symbol);renderReconcile();}
+  }
+ }
  async function control(action,data={}){
   const r=await fetch('/control/unified/'+action,{method:'POST',
    headers:{'Content-Type':'application/json','X-OCC-Local':'1'},
@@ -2048,7 +2110,7 @@ const unifiedUI=(()=>{
   if(selected===symbol)return;
   el('autoConfigDetails').open=false;
   if(el('coinSettingsDialog').open)el('coinSettingsDialog').close();
-  selected=symbol;analysis=null;lastRead=0;
+  selected=symbol;analysis=null;lastRead=0;altActionMessage='';
   const alt=symbol!=='BTCUSDT';
   document.body.classList.toggle('coinAlt',alt);
   el('altPositionSection').hidden=!alt;
@@ -2084,27 +2146,11 @@ const unifiedUI=(()=>{
    settings.onclick=()=>{choose(row.symbol);el('openCoinSettings').click();};
    const auto=document.createElement('button');auto.type='button';auto.className='watchAuto'+(row.armed?' isOn':'')+(row.halted?' isHalted':'');
    auto.textContent=row.armed?'AUTO ON':row.halted?'AUTO LOCK':'AUTO OFF';auto.setAttribute('aria-pressed',String(!!row.armed));
-   auto.title=(row.armed?'Tắt':'Bật')+' AUTO '+row.symbol;
-   auto.disabled=pendingAuto.has(row.symbol)||!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit||!row.market?.ready));
-   auto.onclick=async()=>{
-    if(pendingAuto.has(row.symbol))return;
-    pendingAuto.add(row.symbol);auto.disabled=true;
-    try{
-     if(row.symbol==='BTCUSDT'){
-      const toggle=el('enabled');
-      if(toggle.disabled)throw Error('BTCUSDT chưa sẵn sàng; kiểm tra kết nối và cấu hình');
-      toggle.checked=!row.armed;await toggle.onchange();
-     }else if(row.armed){await control('off',{symbol:row.symbol});}
-     else{
-      const warning='BẬT AUTO '+row.symbol+' FUTURES TIỀN THẬT theo OCC, có thể mất vốn?'+(row.config?.reverseOnSignal?' Đảo chiều MARKET đang ON.':'');
-      if(!confirm(warning))return;
-      const expected='CHAP NHAN '+row.symbol+' FUTURES';
-      if(prompt('Nhập '+expected+':')!==expected)throw Error('Chưa xác nhận');
-      await control('on',{symbol:row.symbol,confirmation:expected});
-     }
-    }catch(e){alert(row.symbol+': '+e.message);}
-    finally{pendingAuto.delete(row.symbol);await refresh();render();}
-   };
+   const reason=autoBlockReason(row);
+   auto.title=reason||(row.armed?'Tắt':'Bật')+' AUTO '+row.symbol;
+   auto.disabled=Boolean(reason);
+   if(reason){market.textContent=reason;market.className='watchMarket';}
+   auto.onclick=()=>toggleAuto(row.symbol,!row.armed);
    actions.append(settings,auto);card.append(btn,market,actions);
    if(row.lastSignal){
     const live=document.createElement('div');live.className='watchSignal';
@@ -2116,6 +2162,7 @@ const unifiedUI=(()=>{
    }
   }
   const row=current();if(!row)return;
+  renderReconcile();
   el('selectedConfigSymbol').textContent=selected;
   const c=row.config;
   const latest=row.lastSignal;
@@ -2128,9 +2175,10 @@ const unifiedUI=(()=>{
   el('altAutoToggle').checked=!!row.armed;
   el('altAutoLabel').textContent=selected+' · '+(row.halted?(row.armed?'AUTO ON · KHÓA AN TOÀN':'AUTO KHÓA'):row.armed?'AUTO ON':'AUTO OFF');
   el('altAutoControl').className='auto altOnly'+(row.armed?' on':'')+(row.halted?' halted':'');
-  el('altBotStatus').textContent=row.halted?'KHÓA AN TOÀN':row.armed?'AUTO ON':'AUTO OFF';
-  // Allow OFF while armed even if Binance disconnects or the executor is halted.
-  el('altAutoToggle').disabled=!!row.busy||(!row.armed&&(!row.connected||row.halted||!!row.pendingLimit||!row.market?.ready));
+  const reason=autoBlockReason(row);
+  el('altBotStatus').textContent=reason||(row.halted?'KHÓA AN TOÀN':row.armed?'AUTO ON':'AUTO OFF');
+  el('altAutoToggle').disabled=Boolean(reason);
+  el('altAutoControl').title=reason||(row.armed?'Tắt':'Bật')+' AUTO '+selected;
   el('altPositionTitle').textContent='Lệnh đang chạy · '+selected;
   const pending=row.pendingLimit;
   el('altPendingBox').hidden=!pending;
@@ -2261,18 +2309,7 @@ const unifiedUI=(()=>{
  el('addSymbolInput').addEventListener('keydown',e=>{
   if(e.key==='Enter'){e.preventDefault();el('addSymbolBtn').click();}
  });
- el('altAutoToggle').onchange=async()=>{
-  const symbol=selected,on=el('altAutoToggle').checked;
-  try{
-   if(on){
-    if(!confirm('BẬT AUTO '+symbol+' FUTURES TIỀN THẬT theo OCC, có thể mất vốn?')){el('altAutoToggle').checked=false;return;}
-    const confirmation=prompt('Nhập CHAP NHAN '+symbol+' FUTURES:');
-    if(confirmation!=='CHAP NHAN '+symbol+' FUTURES')throw Error('Chưa xác nhận');
-    await control('on',{symbol,confirmation});
-   }else await control('off',{symbol});
-   await refresh();
-  }catch(e){msg(e.message);await refresh();}
- };
+ el('altAutoToggle').onchange=()=>toggleAuto(selected,el('altAutoToggle').checked);
  el('autoAllOff').onclick=async()=>{
   if(!confirm('TẮT AUTO tất cả coin? Lệnh SL/TP trên Binance vẫn giữ nguyên.'))return;
   try{await control('off-all');await refresh();}
@@ -2293,11 +2330,8 @@ const unifiedUI=(()=>{
  }
  for(const [role,id] of Object.entries({TP1:'altManualTP1',TP2:'altManualTP2',TP3:'altManualTP3',ALL:'altManualClose'}))
   el(id).onclick=()=>manual(role);
- el('altReconcile').onclick=async()=>{
-  const symbol=selected;if(!confirm('Đối soát '+symbol+' với Binance? AUTO phải OFF.'))return;
-  try{await control('reconcile',{symbol});await refresh();await readSelected();}
-  catch(e){msg(e.message);}
- };
+ el('apiReconcile').onclick=reconcileSelected;
+ el('altReconcile').onclick=reconcileSelected;
  el('altRemoveSymbol').onclick=async()=>{
   const symbol=selected;
   if(!confirm('Xóa '+symbol+' khỏi danh sách? Chỉ khi Binance FLAT và không còn lệnh/checkpoint.'))return;
@@ -2328,8 +2362,8 @@ const unifiedUI=(()=>{
  el('altHistory').addEventListener('toggle',()=>{if(el('altHistory').open)readHistory();});
  el('openHistoryBtn').addEventListener('click',()=>{if(selected==='BTCUSDT')return;el('altHistoryTitle').textContent='Lịch sử giao dịch · '+selected;el('altHistoryChart').href='/occ-compare?view=real&symbol='+encodeURIComponent(selected);el('altHistorySummary').textContent='Đang đồng bộ…';el('altHistoryRows').replaceChildren();el('altHistoryDialog').showModal();el('altHistory').open=true;readHistory();});
  el('closeAltHistory').onclick=()=>el('altHistoryDialog').close();
- refresh();setInterval(refresh,1000);
- return {refresh,choose,readSelected};
+ renderReconcile();refresh();setInterval(refresh,1000);
+ return {refresh,choose,readSelected,updateBtcStatus};
 })();
 </script>
 <script>

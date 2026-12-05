@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
 import {BrowserFutures} from './futures-browser-service.mjs';
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
-const flat={positionBTC:0,openOrders:0,openAlgos:0};
+const flat={symbol:'XAUUSDT',dualSidePosition:false,positionSourcesAgree:true,accountPositionBTC:0,positionBTC:0,openOrders:0,openAlgos:0};
 function fixture(t){
  const dir=mkdtempSync(join(tmpdir(),'occ-reconcile-lock-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -67,6 +68,7 @@ for(const method of ['reconcileFlat','reconcileVerifiedClosedPosition'])test(
    entry:{symbol:'XAUUSDT',side:'LONG',clientPrefix:prefix,orderId:'26424241958'},
    stop:{role:'SL',id:'101',clientId:prefix+'-SL'},
    tps:[{role:'TP1',id:'102',clientId:prefix+'-TP1'}]};
+  new ProtectionCheckpoint(s.protectionPath).save(s.previousProtection);
   s.saveIntent({phase:'PROTECTED',clientId:prefix,orderId:'26424241958'});
  }
  const original=s[method].bind(s);

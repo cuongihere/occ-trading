@@ -247,8 +247,10 @@ export class UnifiedPortfolio{
   const active=[...this.sessions()].filter(([symbol,s])=>symbol!==except&&
     (s.activeProtection||s.previousProtection));
   for(const [symbol,s] of active){
-   if(s.halted||!s.canResumeManagedPosition())throw Error(symbol+' có checkpoint chưa xác minh; chặn lệnh mới');
-   await s.verifyManagedPositionForResume();
+   if(s.halted||!s.canResumeManagedPosition())
+    throw Error(symbol+' có checkpoint chưa xác minh. Chọn '+symbol+' và bấm Đối soát '+symbol+' trước khi giao dịch '+except+'.');
+   try{await s.verifyManagedPositionForResume();}
+   catch(e){throw Error(symbol+' đang chặn '+except+' · '+e.message);}
   }
  }
  async quote(symbol){

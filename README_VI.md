@@ -1,10 +1,16 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## NEAR hiện AUTO OFF sau khi đã hủy lệnh XAU
+
+Nếu app báo XAUUSDT đang chặn NEARUSDT, chọn **XAUUSDT** rồi bấm **Đối soát XAUUSDT**. Cả hai nút Đối soát đều ghi tên mã được kiểm tra. Thông báo “BTCUSDT FLAT” chỉ xác nhận trạng thái BTC.
+
+Nếu lệnh XAU đã đóng nhưng hồ sơ lệnh vào và bảo vệ chưa kịp đồng bộ, app tra đúng lệnh cũ và kiểm tra hai lần rằng vị thế XAU bằng 0, danh sách lệnh thường và SL/TP đều trống. Khi thấy **XAUUSDT · FLAT, sạch lệnh**, bạn có thể bấm **AUTO OFF** trên thẻ **NEARUSDT** để bật riêng mã đó.
+
 ## Đảo chiều đã đóng vị thế nhưng còn SL/TP và khóa AUTO (02/12/2026)
 
 - Sửa lỗi dừng ngay sau một lần đọc vị thế chưa cập nhật dù lệnh MARKET đóng đã báo `FILLED`. App đọc lại có giới hạn, yêu cầu hai lần liên tiếp dữ liệu vị thế và tài khoản cùng xác nhận bằng 0 rồi mới hủy SL/TP cũ và mở MARKET chiều ngược. Không có thời gian chờ cố định khi dữ liệu đã đồng nhất.
 - Mỗi lần hủy kiểm chứng đúng mã, Algo ID, client ID, chiều và loại bảo vệ của checkpoint OCC. Nếu danh sách lệnh cập nhật chậm, chỉ đọc lại; không gửi lại MARKET đóng hoặc mở. Nếu mất phản hồi hủy, app tra đúng Algo và xác minh kết quả trước khi tiếp tục. Lệnh ngoài OCC giữ nguyên và vẫn chặn thực thi.
-- **Khôi phục bản cũ đang kẹt như ảnh báo `Binance did not confirm BTCUSDT FLAT`:** giữ thư mục `data/`, mở bản mới, để AUTO của mã bị kẹt OFF rồi nhấn **Kiểm tra & dọn SL/TP OCC** (BTC) hoặc **Đối soát** trên đúng mã. App tra lại đúng lệnh đóng, xác nhận vị thế đã hết, dọn SL/TP OCC còn sót và gỡ checkpoint. Kết nối lại cũng có thể hoàn tất bước dọn nếu toàn bộ bằng chứng hợp lệ. AUTO vẫn OFF; tín hiệu đảo chiều cũ không được phát lại.
+- **Khôi phục bản cũ đang kẹt như ảnh báo `Binance did not confirm BTCUSDT FLAT`:** giữ thư mục `data/`, mở bản mới, để AUTO của mã bị kẹt OFF rồi nhấn **Đối soát** có tên mã đang bị khóa. App tra lại đúng lệnh đóng, xác nhận vị thế đã hết, dọn SL/TP OCC còn sót và gỡ checkpoint. Kết nối lại cũng có thể hoàn tất bước dọn nếu toàn bộ bằng chứng hợp lệ. AUTO vẫn OFF; tín hiệu đảo chiều cũ không được phát lại.
 - Khôi phục được cả trạng thái đảo chiều dở dang trong phiên và sau restart, kể cả khi đã hủy một phần SL/TP hoặc bị ngắt giữa hai lần ghi trạng thái cuối. BTC được đối soát sạch sẽ không còn chặn mã khác vì checkpoint cũ.
 - Kiểm thử bằng Binance giả lập gồm BTC/XAU, phản hồi vị thế/tài khoản mâu thuẫn, mất ACK hủy, lệnh ngoại lai, vị thế xuất hiện giữa lúc dọn, lỗi ghi trạng thái và restart. Không đặt lệnh trên tài khoản thật để kiểm thử.
 

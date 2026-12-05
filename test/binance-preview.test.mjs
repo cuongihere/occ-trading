@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 test('Futures-only Windows app serves Binance as its only dashboard',()=>{
  const server=read('server.mjs'),html=read('BINANCE_UI_PREVIEW.html');
@@ -160,8 +161,7 @@ test('reconnect recovery keeps manual check clickable with DPAPI key even after 
  const svc=read('futures-browser-service.mjs');
  assert.match(html,/id="apiReconcile"/);
  assert.match(html,/Kiểm tra \/ mở khóa/);
- assert.match(html,/request\('reconcile'\)/);
- assert.match(html,/s\.armed\|\|s\.busy\|\|\(!s\.connected&&!s\.credentialSaved\)/);
+ assert.match(server,/action==='reconcile'\)result=await portfolio\.get\(symbol\)\.checkBinanceAndReconcile\(\)/);
  assert.match(html,/API LỖI · THỬ LẠI/);
  assert.match(html,/recoveryStatus==='recovered'/);
  assert.match(server,/await browserFutures\.checkBinanceAndReconcile\(\)/);
@@ -170,6 +170,121 @@ test('reconnect recovery keeps manual check clickable with DPAPI key even after 
  assert.match(svc,/await this\.reconcileFlat\(\{internalLock:true\}\)/);
  const js=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
+});
+
+async function dashboardHarness(){
+ const page=read('BINANCE_UI_PREVIEW.html');
+ function element(){return {children:[],dataset:{},style:{},textContent:'',value:'',
+  classList:{add(){},remove(){},toggle(){},contains(){return false;}},
+  replaceChildren(){this.children=[];},append(...nodes){this.children.push(...nodes);},
+  addEventListener(){},setAttribute(){},click(){if(!this.disabled)return this.onclick?.();}};}
+ const nodes=new Map([...page.matchAll(/\bid="([\w-]+)"/g)].map(([,id])=>[id,element()]));
+ const el=id=>nodes.get(id),document={getElementById:el,createElement:element,body:element(),addEventListener(){}};
+ const symbols=['BTCUSDT','XAUUSDT','NEARUSDT'];
+ const rows=symbols.map(symbol=>({symbol,connected:true,armed:false,busy:false,halted:symbol==='XAUUSDT',
+  error:symbol==='XAUUSDT'?'Phải kiểm tra XAU':null,market:{ready:true},account:{positionQty:0,openOrders:0,openAlgos:0}}));
+ const verified=symbol=>({symbol,connected:true,armed:false,halted:false,recoveryStatus:'recovered',lastRecoveryCheck:123456789,
+  account:{positionBTC:0,openOrders:0,openAlgos:0}});
+ const btc={...verified('BTCUSDT'),credentialSaved:true};
+ const requests=[],confirmations=[],timers=[],alerts=[];
+ const operator={confirm:true,answer:''};
+ const response=(body,ok=true)=>({ok,json:async()=>structuredClone(body)});
+ const fetch=async(path,options)=>{
+  if(path==='/api/binance/live-status')return response(btc);
+  if(path==='/api/unified/status')return response({rows});
+  if(path.startsWith('/api/unified/position?'))return response({status:'flat',warnings:[]});
+  if(path.startsWith('/api/unified/quote?'))return response({price:1});
+  if(options?.method==='POST')return new Promise(resolve=>{
+   requests.push({path,data:JSON.parse(options.body),resolve:(body,ok)=>resolve(response(body,ok))});
+  });
+  return new Promise(()=>{}); // unrelated dashboard data never reaches the network
+ };
+ runInNewContext(page.match(/<script>([\s\S]*?)<\/script>/)[1],{document,fetch,
+  setInterval(fn,ms){timers.push({fn,ms});},setTimeout(){},clearTimeout(){},
+  confirm:message=>{confirmations.push(message);return operator.confirm;},prompt:()=>operator.answer,alert:message=>alerts.push(message)});
+ const tick=()=>new Promise(done=>setImmediate(done));
+ await tick();
+ const card=symbol=>el('symbolTabs').children.find(item=>item.children[0].textContent===symbol);
+ const pick=symbol=>card(symbol).children[0].click();
+ const feedback=()=>[el('apiError'),el('reconcileStatus'),el('altActionStatus')].map(node=>node.textContent).join(' ');
+ const refreshBtc=timers.find(timer=>timer.ms===5000).fn;
+ const poll=timers.find(timer=>timer.fn.name==='refresh'&&timer.ms===1000).fn;
+ return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll};
+}
+
+test('Both reconcile controls follow the selected coin through late results, periodic BTC refresh and saved-key reconnection',async()=>{
+ const {el,rows,btc,verified,requests,confirmations,tick,pick,feedback,refreshBtc,poll}=await dashboardHarness();
+ assert.match(feedback(),/Đã đối soát BTCUSDT/);
+ pick('XAUUSDT');await tick();
+ assert.match(feedback(),/Phải kiểm tra XAU/);assert.doesNotMatch(feedback(),/BTCUSDT/);
+ const xau=el('apiReconcile').click();
+ assert.deepEqual(requests.map(({path,data})=>[path,data]),[['/control/unified/reconcile',{symbol:'XAUUSDT'}]]);
+ assert.equal(el('altReconcile').disabled,true,'Shared and compact controls prevent duplicate requests for the same coin');
+ el('altReconcile').click();assert.equal(requests.length,1);
+ pick('NEARUSDT');await tick();await refreshBtc();
+ assert.equal(el('altReconcile').disabled,false);assert.doesNotMatch(feedback(),/XAU|BTCUSDT/);
+ const near=el('altReconcile').click();
+ assert.deepEqual(requests[1].data,{symbol:'NEARUSDT'});assert.equal(requests[1].path,'/control/unified/reconcile');
+ rows[1].halted=false;rows[1].error=null;requests[0].resolve({ok:true,result:verified('XAUUSDT')});
+ await xau;assert.match(feedback(),/Đang đối soát NEARUSDT/);assert.doesNotMatch(feedback(),/XAU|BTCUSDT/);
+ requests[1].resolve({error:'NEAR còn vị thế'},false);await near;await poll();
+ assert.match(el('altActionStatus').textContent,/NEARUSDT.*NEAR còn vị thế/);
+ pick('XAUUSDT');await tick();await refreshBtc();
+ assert.match(el('reconcileStatus').textContent,/Đã đối soát XAUUSDT/);
+ assert.doesNotMatch(feedback(),/BTCUSDT|NEARUSDT/);
+ rows[1].account.openAlgos=1;rows[1].busy=true;await poll();
+ assert.doesNotMatch(feedback(),/sạch lệnh/,'Old success is hidden when an order appears');
+ assert.equal(el('apiReconcile').disabled,true);assert.equal(el('altReconcile').disabled,true);
+ assert.ok(confirmations[0].includes('XAUUSDT')&&confirmations[1].includes('NEARUSDT'));
+ pick('BTCUSDT');btc.connected=false;await refreshBtc();
+ assert.equal(el('apiReconcile').disabled,false,'Saved DPAPI key permits reconnection');
+ btc.credentialSaved=false;await refreshBtc();assert.equal(el('apiReconcile').disabled,true);
+ btc.connected=true;btc.armed=true;await refreshBtc();assert.equal(el('apiReconcile').disabled,true);
+ btc.armed=false;await refreshBtc();const work=el('apiReconcile').click();
+ assert.deepEqual(requests[2].data,{symbol:'BTCUSDT'});
+ requests[2].resolve({ok:true,result:verified('XAUUSDT')});await work;
+ assert.match(feedback(),/Chưa đối soát được BTCUSDT/);assert.doesNotMatch(feedback(),/Đã đối soát BTCUSDT/);
+});
+
+test('Both AUTO controls can arm a disconnected NEAR session with a connected shared API and keep all guards',async()=>{
+ const {el,rows,requests,confirmations,alerts,operator,card,pick,poll}=await dashboardHarness();
+ const [btc,xau,near]=rows;
+ near.connected=false;
+ const auto=()=>card(near.symbol).children[2].children[1];
+ pick(near.symbol);await poll();
+ for(const [key,value,reason] of [['pendingLimit',{},/LIMIT/],['halted',true,/khóa/],['busy',true,/xử lý/],['market',{ready:false},/WebSocket/]]){
+  const before=near[key];near[key]=value;await poll();
+  assert.equal(auto().disabled,true);assert.equal(el('altAutoToggle').disabled,true);
+  assert.match(auto().title,reason);assert.match(el('altBotStatus').textContent,reason);
+  auto().click();el('altAutoToggle').checked=true;await el('altAutoToggle').onchange();
+  assert.equal(requests.length,0);near[key]=before;
+ }
+ btc.connected=false;await poll();
+ assert.equal(auto().disabled,true);assert.match(auto().title,/kết nối API/);
+ assert.equal(el('altAutoToggle').disabled,true);assert.match(el('altBotStatus').textContent,/kết nối API/);
+ btc.connected=true;await poll();
+ assert.equal(auto().disabled,false);assert.equal(el('altAutoToggle').disabled,false);
+ operator.answer='CHAP NHAN BTCUSDT FUTURES';await auto().click();
+ assert.equal(requests.length,0);assert.match(alerts.at(-1),/NEARUSDT.*Chưa xác nhận/);
+ operator.answer='CHAP NHAN NEARUSDT FUTURES';
+ const on=auto().click();
+ assert.deepEqual(requests[0].data,{symbol:'NEARUSDT',confirmation:operator.answer});
+ assert.equal(requests[0].path,'/control/unified/on');assert.ok(confirmations.at(-1).includes('NEARUSDT'));
+ assert.equal(el('altAutoToggle').disabled,true);assert.equal(auto().disabled,true);
+ el('altAutoToggle').checked=true;await el('altAutoToggle').onchange();assert.equal(requests.length,1);
+ requests[0].resolve({error:'XAUUSDT có checkpoint chưa xác minh'},false);await on;
+ assert.match(alerts.at(-1),/NEARUSDT.*XAUUSDT/);assert.equal(el('altAutoToggle').checked,false);
+ assert.equal(xau.armed,false);assert.equal(btc.armed,false);
+ el('altAutoToggle').checked=true;const retry=el('altAutoToggle').onchange();
+ assert.deepEqual(requests[1].data,{symbol:'NEARUSDT',confirmation:operator.answer});
+ assert.equal(requests[1].path,'/control/unified/on');
+ near.armed=true;requests[1].resolve({ok:true});await retry;
+ assert.deepEqual(rows.filter(row=>row.armed).map(row=>row.symbol),['NEARUSDT']);
+ near.halted=true;near.market.ready=false;btc.connected=false;await poll();
+ assert.equal(auto().disabled,false,'OFF must remain available while disconnected and HALTED');
+ el('altAutoToggle').checked=false;const off=el('altAutoToggle').onchange();
+ assert.equal(requests[2].path,'/control/unified/off');assert.deepEqual(requests[2].data,{symbol:'NEARUSDT'});
+ near.armed=false;requests[2].resolve({ok:true});await off;
 });
 
 test('Futures reversal switch is visible and persisted separately from AUTO and SL TP configuration',()=>{

@@ -20,6 +20,9 @@ import {symbolExecutionFilters} from './futures-symbol-filters.mjs';
 import {readReversalIntent,isReversalIntent,reversalProtection,verifyReversalAlgos,
  finishReversalClose} from './futures-reversal-recovery.mjs';
 
+import {isEntryPrefix,verifyAlreadyClosedProtection} from './futures-closed-checkpoint.mjs';
+import {verifyEmptySymbol} from './futures-flat-proof.mjs';
+
 const DEFAULT={side:'BOTH',marginUSDT:20,leverage:5,slPercent:1,tpMode:'Percent',
  tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false};
 const safeJSON=(value)=>JSON.parse(JSON.stringify(value));
@@ -281,12 +284,19 @@ export class BrowserFutures{
   if(!Number.isFinite(positionBTC))throw Error('Binance /fapi/v3/positionRisk: số lượng BTC không hợp lệ');
   // Keep the independent account evidence for mutation-sensitive settlement.
   // Missing/blank values must not become a false zero via Number(null/'').
-  const validAmount=value=>['string','number'].includes(typeof value)&&
-   String(value).trim()!==''&&Number.isFinite(Number(value));
+  const validAmount=value=>{
+   if(typeof value==='number')return Number.isFinite(value);
+   if(typeof value!=='string'||!/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value))return false;
+   const parsed=Number(value);
+   return Number.isFinite(parsed)&&(parsed!==0||!/[1-9]/.test(value));
+  };
   const ownAccount=Array.isArray(account.positions)?account.positions.filter(x=>x?.symbol===this.symbol):[];
   const accountPositionBTC=ownAccount.length===1&&ownAccount[0].positionSide==='BOTH'&&
    validAmount(ownAccount[0].positionAmt)?Number(ownAccount[0].positionAmt):null;
-  const positionSourcesAgree=accountPositionBTC!==null&&(!p||validAmount(p.positionAmt))&&accountPositionBTC===positionBTC;
+  // This V3 request is scoped to one symbol. A foreign or malformed row is
+  // evidence of an invalid response, even when filtering it leaves no rows.
+  const positionSourcesAgree=matching.length===positions.length&&accountPositionBTC!==null&&
+   (!p||validAmount(p.positionAmt))&&accountPositionBTC===positionBTC;
   const leverage=Number(c.leverage);
   if(!Number.isInteger(leverage)||leverage<=0)
    throw Error('Binance /fapi/v1/symbolConfig: đòn bẩy BTCUSDT không hợp lệ');
@@ -376,22 +386,36 @@ export class BrowserFutures{
  // Only a previously verified OCC PROTECTED trade may have its orphaned
  // conditional orders removed. Any foreign order remains untouched and HALTED.
  async reconcileVerifiedClosedPosition({internalLock=false}={}){
+  const saved=new ProtectionCheckpoint(this.protectionPath).load();
+  const managed=this.activeProtection||this.previousProtection||saved,entry=saved?.entry;
   if(!this.api||this.environment!=='production'||this.armed||(this.busy&&!internalLock)||
-    this.activeProtection||this.previousProtection?.phase!=='PROTECTED')
-   throw Error('Không thể tự dọn SL/TP khi chưa xác minh checkpoint OCC hoặc AUTO còn ON');
-  const saved=this.previousProtection,entry=saved.entry;
-  const intent=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
-  if(!entry||!saved.stop||!Array.isArray(saved.tps)||!saved.tps.length||
-     saved.inFlight||!/^OCC(?:BTC|M)-[a-f0-9]{14}$/.test(String(entry.clientPrefix||''))||
-     !['PROTECTED','STALE_ALGO_CANCEL_SENDING'].includes(intent?.phase))
-   throw Error('Checkpoint/intent chưa rõ nguồn gốc; không tự hủy lệnh');
+     this.pendingLimit||saved?.phase!=='PROTECTED'||saved.halted||saved.inFlight||
+     !entry||entry.symbol!==this.symbol||!['LONG','SHORT'].includes(entry.side)||
+     (managed?.entry?.clientPrefix!==entry.clientPrefix||String(managed?.entry?.orderId)!==String(entry.orderId)))
+   throw Error(this.symbol+' · Chưa xác minh được checkpoint OCC để đối soát');
+  const intent=readReversalIntent(this);
+  const confirmed=intent?.phase==='PROTECTED'&&intent.clientId===entry.clientPrefix&&
+    String(intent.orderId)===String(entry.orderId);
+  const knownCancel=intent?.phase==='STALE_ALGO_CANCEL_SENDING'&&intent.oldClientId===entry.clientPrefix&&
+    Array.isArray(saved.tps)&&[saved.stop,...saved.tps].some(leg=>leg?.id&&String(leg.id)===String(intent.removingAlgoId));
+  const canClean=(confirmed||knownCancel)&&(intent.symbol==null||intent.symbol===this.symbol)&&
+    saved.stop&&Array.isArray(saved.tps)&&saved.tps.length>0&&isEntryPrefix(this.symbol,entry.clientPrefix);
   if(!internalLock)this.busy=true;
   this.recoveryStatus='checking';this.lastRecoveryCheck=Date.now();
   try{
+   if(!canClean){
+    if(!internalLock)throw Error(this.symbol+' · Checkpoint/intent cần Đối soát cho mã này ('+(intent?.phase||'thiếu intent')+')');
+    await verifyAlreadyClosedProtection(this,managed,intent);
+    if(JSON.stringify(readReversalIntent(this))!==JSON.stringify(intent)||
+       JSON.stringify(new ProtectionCheckpoint(this.protectionPath).load())!==JSON.stringify(saved))
+     throw Error(this.symbol+' · Trạng thái OCC đã thay đổi trong lúc đối soát');
+    this.clearClosedProtection(0);
+    return true;
+   }
    // Two independent signed account snapshots before any cancellation.
    for(let i=0;i<2;i++){
     const a=await this.inspect();
-    if(a.positionBTC!==0||a.openOrders!==0)
+    if(a.positionBTC!==0||a.positionSourcesAgree!==true||a.dualSidePosition!==false||a.openOrders!==0)
      throw Error(this.symbol+' còn vị thế hoặc lệnh thường; KHÔNG hủy SL/TP');
    }
    const expected=new Map();
@@ -421,7 +445,7 @@ export class BrowserFutures{
    for(const algo of toCancel){
     // Re-verify FLAT before every delete, because Binance is the authority.
     const a=await this.inspect();
-    if(a.positionBTC!==0||a.openOrders!==0)
+    if(a.positionBTC!==0||a.positionSourcesAgree!==true||a.dualSidePosition!==false||a.openOrders!==0)
      throw Error('Vị thế mới xuất hiện trong lúc đối soát; dừng hủy SL/TP');
     this.saveIntent({phase:'STALE_ALGO_CANCEL_SENDING',
      oldClientId:entry.clientPrefix,removingAlgoId:String(algo.algoId),at:Date.now()});
@@ -429,19 +453,22 @@ export class BrowserFutures{
     this.log('STALE_ALGO_CANCELLED','Đã yêu cầu hủy SL/TP cũ #'+algo.algoId+' khi '+this.symbol+' FLAT.');
    }
    const result=await this.inspect();
-   if(result.positionBTC!==0||result.openOrders!==0||result.openAlgos!==0)
+   if(result.positionBTC!==0||result.positionSourcesAgree!==true||result.dualSidePosition!==false||result.openOrders!==0||result.openAlgos!==0)
     throw Error('Binance còn vị thế hoặc lệnh sau hủy; vẫn khóa an toàn');
-   // Only after signed Binance confirms FLAT and zero outstanding orders.
-   new ProtectionCheckpoint(this.protectionPath).save({
-    phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false
-   });
-   this.saveIntent({phase:'CLEARED',at:Date.now()});
-   this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;this.halted=false;
-   this.error=null;this.recoveryStatus='recovered';this.lastRecoveryCheck=Date.now();
-   this.log('STALE_ALGO_CLEARED','Binance FLAT, đã dọn '+toCancel.length+
-    ' SL/TP OCC còn treo. AUTO vẫn OFF; chờ người dùng bật lại.');
+   this.clearClosedProtection(toCancel.length);
    return true;
   }finally{if(!internalLock)this.busy=false;}
+ }
+ clearClosedProtection(cancelled){
+  // Persist completion on the intent first. A restart between these writes
+  // still has the original protected entry for read-only verification.
+  this.saveIntent({phase:'CLEARED',at:Date.now()});
+  new ProtectionCheckpoint(this.protectionPath).save({
+   phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false
+  });
+  this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;this.halted=false;
+  this.error=null;this.recoveryStatus='recovered';this.lastRecoveryCheck=Date.now();
+  this.log('STALE_ALGO_CLEARED','Binance xác nhận '+this.symbol+' FLAT, không còn lệnh. Đã hủy '+cancelled+' SL/TP trong lần đối soát này. AUTO vẫn OFF.');
  }
  async reconcileClosedAfterReconnect(){
   if(this.pendingLimit)return false; // Explicit Binance reconciliation required.
@@ -492,7 +519,8 @@ export class BrowserFutures{
     else throw Error('LIMIT '+this.symbol+' đã khớp và có STOP/TP; kiểm tra vị thế Binance trước khi bật lại AUTO');
    }else if(isReversalIntent(readReversalIntent(this)))
     await this.reconcileInterruptedReversal({internalLock:true});
-   else if(this.halted&&this.previousProtection?.phase==='PROTECTED')
+   else if(this.previousProtection?.phase==='PROTECTED'||this.activeProtection||
+           new ProtectionCheckpoint(this.protectionPath).load()?.phase==='PROTECTED')
     await this.reconcileVerifiedClosedPosition({internalLock:true});
    else await this.reconcileFlat({internalLock:true});
    if(this.symbol==='BTCUSDT')await this.refreshRealHistory({force:true});
@@ -1189,12 +1217,12 @@ this.notifySquareProtected(result);
    if(amt===0){
     // Verify FLAT twice before modifying exchange-side protective orders.
     const verified=await this.inspect();
-    if(verified.positionBTC!==0||verified.openOrders!==0||
+    if(verified.positionBTC!==0||verified.positionSourcesAgree!==true||verified.dualSidePosition!==false||verified.openOrders!==0||
        verified.openAlgos!==algo.length)
      throw Error('Binance chưa xác nhận BTC FLAT và số SL/TP ổn định');
     for(const item of ours){
      const current=await this.inspect();
-     if(current.positionBTC!==0||current.openOrders!==0)
+     if(current.positionBTC!==0||current.positionSourcesAgree!==true||current.dualSidePosition!==false||current.openOrders!==0)
       throw Error('Vị thế BTC thay đổi trước khi hủy Algo');
      this.saveIntent({phase:'STALE_ALGO_CANCEL_SENDING',
       oldClientId:managed.entry.clientPrefix,removingAlgoId:String(item.algoId),at:Date.now()});
@@ -1227,9 +1255,7 @@ this.log('HALTED','Auto vẫn ON nhưng khóa giao dịch; cần kiểm tra Bina
    throw Error('Chỉ đối soát khi đã ngắt Auto và có kết nối Futures thật');
   if(!internalLock)this.busy=true;
   try{
-   const account=await this.inspect();
-   if(account.positionBTC!==0||account.openOrders||account.openAlgos)
-    throw Error('Binance Futures thật còn vị thế hoặc lệnh '+this.symbol+', không thể xác nhận đã sạch');
+   await verifyEmptySymbol(this);
    new ProtectionCheckpoint(this.protectionPath).save({phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false});
    this.saveIntent({phase:'CLEARED',at:Date.now()});
    this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;this.halted=false;this.error=null;this.log('RECOVERED','Đã xác minh vị thế và lệnh '+this.symbol+' Futures thật hoàn toàn sạch');
