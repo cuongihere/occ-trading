@@ -1,6 +1,9 @@
 // Unified multi-symbol Futures workbench. Paper Trading and all paper endpoints removed.
 import {createServer} from 'node:http';
 import {Worker} from 'node:worker_threads';
+import {randomUUID} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -55,6 +58,15 @@ browserFutures.setSquarePublisher(square);
 const watchlistScanner=new OccSquareScanner({dataDir:dir,publisher:square,scope:'WATCHLIST'});
 const allScanner=new OccSquareScanner({dataDir:dir,publisher:square,scope:'ALL',
  excludeSymbols:()=>new Set(watchlistScanner.config.enabled?watchlistScanner.config.symbols:[])});
+const instanceId=randomUUID(),lifecycleToken=randomUUID();
+let lifecycleState='running';
+const activeWork=new Set(),readingBodies=new Set();
+function track(task){
+ activeWork.add(task);
+ const done=()=>activeWork.delete(task);
+ task.then(done,done);
+ return task;
+}
 let closing=false,status={state:'starting',message:'Synchronizing Binance Futures'};
 function statusEvent(s){
  status=s;if(closing)return;
@@ -165,12 +177,47 @@ async function readChartComparison(days=7,symbol='BTCUSDT'){
  }
  return {...model,livePosition,liveReadbackError};
 }
-const server=createServer(async(req,res)=>{
+const server=createServer((req,res)=>{
+ track(handleRequest(req,res)).catch(error=>{
+  console.error('OCC HTTP:',error.message);
+  if(!res.headersSent)res.writeHead(500);
+  res.end();
+ });
+});
+async function handleRequest(req,res){
  const host=req.headers.host||'';if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(host)){res.writeHead(403);return res.end('Local host required');}
+ if(req.method==='GET'&&req.url.split('?')[0]==='/api/app/status'){
+  if((req.headers.origin&&req.headers.origin!==`http://${host}`)||req.headers['sec-fetch-site']==='cross-site'){
+   res.writeHead(403);return res.end('Local origin required');
+  }
+  res.writeHead(200,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  return res.end(JSON.stringify({app:'occ-futures',instanceId,state:lifecycleState,token:lifecycleToken}));
+ }
+ if(closing){
+  res.writeHead(409,{'Content-Type':'application/json','Connection':'close','Cache-Control':'no-store'});
+  return res.end(JSON.stringify({error:'Server OCC đang dừng hoặc khởi động lại.',instanceId,state:lifecycleState}));
+ }
  if(req.method==='POST'&&req.url.startsWith('/control/')){
   res.setHeader('Content-Type','application/json');
   if(req.headers.origin!==`http://${host}`||req.headers['x-occ-local']!=='1'){res.writeHead(403);return res.end(JSON.stringify({error:'Local origin required'}));}
-  try{let body='';for await(const chunk of req){body+=chunk;if(body.length>4096)throw Error('Request too large');}const p=JSON.parse(body||'{}');
+  try{
+   let body='';
+   readingBodies.add(req);
+   try{for await(const chunk of req){body+=chunk;if(body.length>4096)throw Error('Request too large');}}
+   finally{readingBodies.delete(req);}
+   if(closing){res.writeHead(409);return res.end(JSON.stringify({error:'Server OCC đang dừng.'}));}
+   const p=JSON.parse(body||'{}');
+   if(req.url==='/control/app/restart'||req.url==='/control/app/stop'){
+    if(req.headers['x-occ-lifecycle']!==lifecycleToken){
+     res.writeHead(403);return res.end(JSON.stringify({error:'Phiên điều khiển đã thay đổi. Tải lại ứng dụng.'}));
+    }
+    const state=req.url.endsWith('/restart')?'restarting':'stopping';
+    const acknowledged=new Promise(resolve=>{res.once('finish',resolve);res.once('close',resolve);});
+    res.writeHead(202,{'Cache-Control':'no-store','Connection':'close'});
+    res.end(JSON.stringify({app:'occ-futures',instanceId,state}));
+    shutdown(state,0,acknowledged);
+    return;
+   }
    if(req.url.startsWith('/control/unified/')){
     const action=req.url.slice('/control/unified/'.length);
     const symbol=action==='add'?String(p.symbol||'').trim().toUpperCase():
@@ -383,40 +430,65 @@ if(req.url==='/api/binance/live-status'){res.setHeader('Content-Type','applicati
   res.setHeader('Content-Type','image/png');return res.end(image);
  }
  res.writeHead(404);res.end('Not found');
-});
-server.on('error',error=>{console.error(error.message);shutdown(1);});
+}
+server.on('error',error=>{console.error(error.message);shutdown('stopping',1);});
 const port=Number(process.env.PORT||8080);if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid PORT');
-const limitMonitor=setInterval(()=>portfolio.pollLimits().catch(e=>console.error('LIMIT monitor:',e.message)),2500);limitMonitor.unref();
-const accountRefresh=setInterval(()=>browserFutures.refreshAccountOverview().catch(e=>{
-  console.error('Futures account refresh:',e.message);
-}),25000);accountRefresh.unref();
-const unifiedMonitor=setInterval(()=>portfolio.monitor().catch(e=>console.error('Unified OCC monitor:',e.message)),15000);unifiedMonitor.unref();
-// Read-only public OCC M15 scan; posting is independently opt-in per group.
-const squareScan=setInterval(()=>{
- watchlistScanner.tick().catch(e=>console.error('Square List 1 Scanner:',e.message));
- allScanner.tick().catch(e=>console.error('Square ALL Scanner:',e.message));
-},60000);squareScan.unref();
-const liveHistoryRefresh=setInterval(()=>browserFutures.refreshRealHistory()
- .catch(e=>console.error('Binance OCC history:',e.message)),60000);
-liveHistoryRefresh.unref();
+const timers=[];
+function periodically(label,ms,run){
+ const timer=setInterval(()=>{
+  if(!closing)track(run()).catch(e=>console.error(label+':',e.message));
+ },ms);
+ timer.unref();timers.push(timer);
+}
+periodically('LIMIT monitor',2500,()=>portfolio.pollLimits());
+periodically('Futures account refresh',25000,()=>browserFutures.refreshAccountOverview());
+periodically('Unified OCC monitor',15000,()=>portfolio.monitor());
+periodically('Square List 1 Scanner',60000,()=>watchlistScanner.tick());
+periodically('Square ALL Scanner',60000,()=>allScanner.tick());
+periodically('Binance OCC history',60000,()=>browserFutures.refreshRealHistory());
 const pollPnlHistory=createOCCPnlHistoryPoll(portfolio);
-const pnlHistoryRefresh=setInterval(()=>pollPnlHistory().catch(e=>console.error('OCC P&L history:',e.message)),15000);
-pnlHistoryRefresh.unref();
+periodically('OCC P&L history',15000,pollPnlHistory);
 server.listen(port,'127.0.0.1',()=>{
  console.log('BTCUSDT Futures http://127.0.0.1:'+port+'/binance; AUTO OFF by default');
- browserFutures.restoreSavedConnection().then(()=>{if(browserFutures.api)return portfolio.connectPeers();})
+ track(browserFutures.restoreSavedConnection().then(()=>{if(!closing&&browserFutures.api)return portfolio.connectPeers();}))
   .catch(e=>console.error('Saved Binance credentials/unified peers:',e.message));
  feed.connect();
  portfolio.startFeeds();
 });
-function shutdown(code=0){
- if(closing)return;closing=true;
- clearInterval(limitMonitor);clearInterval(accountRefresh);clearInterval(liveHistoryRefresh);clearInterval(pnlHistoryRefresh);clearInterval(unifiedMonitor);clearInterval(squareScan);
+
+async function finishShutdown(state,acknowledged){
+ for(const timer of timers)clearInterval(timer);
+ // Fence queued signals and stop new monitoring runs. A dispatched entry must
+ // finish its protection/checkpoint before disconnecting its signed session.
  portfolio.stopFeeds();
- portfolio.detach().catch(e=>console.error('Shutdown peer audit:',e.message));
- try{browserFutures.close();}catch{}
- try{feed.disconnect();}catch{}
- try{lock.close();}catch{}
- server.close();process.exitCode=code;setTimeout(()=>process.exit(code),100).unref();
+ watchlistScanner.stop();allScanner.stop();
+ for(const request of readingBodies)if(!request.complete)request.destroy();
+ await Promise.allSettled([...activeWork,portfolio.lock,watchlistScanner.running,allScanner.running]);
+ // Signal and scanner work can schedule publication after their HTTP call.
+ await square.publishQueue;
+ await acknowledged;
+ const httpClosed=new Promise(resolve=>server.close(resolve));
+ server.closeAllConnections();
+ await httpClosed;
+ // Transport.close only forgets in-memory credentials. In particular, do not
+ // call disableAll/disconnect: a resting LIMIT can require a signed cancel.
+ for(const session of portfolio.sessions().values())session.api?.close();
+ lock.close();
+ if(state==='restarting'&&process.env.OCC_SUPERVISED!=='1'){
+  // The portable launcher handles its own children. With plain `node server.mjs`
+  // hand off only after this listener and the exclusive data lock have closed.
+  const replacement=spawn(process.execPath,[...process.execArgv,fileURLToPath(import.meta.url)],{
+   cwd:process.cwd(),env:process.env,detached:true,windowsHide:true,stdio:'ignore'
+  });
+  await new Promise((resolve,reject)=>{replacement.once('spawn',resolve);replacement.once('error',reject);});
+  replacement.unref();
+ }
 }
-process.once('SIGINT',()=>shutdown());process.once('SIGTERM',()=>shutdown());
+function shutdown(state='stopping',code=0,acknowledged=Promise.resolve()){
+ if(closing)return;
+ closing=true;lifecycleState=state;
+ finishShutdown(state,acknowledged).then(()=>{
+  process.exit(state==='restarting'&&process.env.OCC_SUPERVISED==='1'?75:code);
+ }).catch(error=>{console.error('OCC shutdown:',error.message);process.exit(1);});
+}
+process.on('SIGINT',()=>shutdown());process.on('SIGTERM',()=>shutdown());

@@ -896,6 +896,14 @@ body.coinAlt #altAutoControl{display:none!important}
 #altHistoryDialog #altHistory summary{display:none}
 #altHistoryDialog .tableScroll{max-height:60dvh;overflow:auto}
 @media(max-width:900px){.terminalWorkspace{height:auto;min-height:0}}
+.serverDialog{width:min(390px,94vw)}
+.serverDialog h2{margin:0}
+.serverDialog .serverButtons{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.serverDialog .serverButtons button{flex:1 1 auto;min-height:36px}
+.serverDialog .serverStop{color:#ffb3b8;border-color:#825258}
+.serverDialog p{color:#bdccdb;line-height:1.5;margin:12px 0 0}
+.serverDialog [hidden],.serverDialog p:empty{display:none!important}
+@media(max-width:720px){.app>.topbar{height:auto!important;flex-wrap:wrap}.topbar .controls{width:100%;height:auto!important;flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -905,7 +913,8 @@ body.coinAlt #altAutoControl{display:none!important}
  <div class="controls">
  <span id="connection" class="status">CHƯA KẾT NỐI</span>
  <label class="auto" id="autoWrap" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="enabled" type="checkbox" disabled><span id="autoLabel">AUTO BTC OFF</span></label><label class="auto altOnly" id="altAutoControl" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="altAutoToggle" type="checkbox" disabled><span id="altAutoLabel">AUTO MÃ OFF</span></label>
- <button class="link" type="button" id="openConfigBtn" hidden> Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button><button class="link" type="button" id="openBotActivity">Nhật ký bot</button></div>
+ <button class="link" type="button" id="openConfigBtn" hidden> Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button><button class="link" type="button" id="openBotActivity">Nhật ký bot</button>
+ <button class="link" type="button" id="openServerControls" aria-haspopup="dialog" aria-controls="serverDialog">Hệ thống</button></div>
 </header>
 <section class="kpis">
  <div class="kpi"><div class="label">Ví</div><div id="wallet" class="value">—</div><div class="detail">USDT · Wallet</div></div>
@@ -1136,6 +1145,15 @@ body.coinAlt #altAutoControl{display:none!important}
   <thead><tr><th>Thời gian</th><th>Chiều</th><th>Entry</th><th>Exit</th><th>Net USDT</th><th>Trạng thái</th></tr></thead>
   <tbody id="altHistoryRows"><tr><td colspan="6">Chưa có giao dịch đối soát</td></tr></tbody></table></div>
  </details><div class="coinButtons"><button id="altHistoryRefresh" class="minor">Đồng bộ lịch sử Binance</button><a id="altHistoryChart" target="_blank" rel="noopener noreferrer" href="/occ-compare?view=real">Tra soát trên biểu đồ</a></div></dialog>
+<dialog id="serverDialog" class="coinDialog serverDialog" aria-labelledby="serverTitle">
+ <div class="auditHeader"><h2 id="serverTitle">Hệ thống</h2><button type="button" id="closeServerDialog" autofocus>Đóng</button></div>
+ <div class="serverButtons" id="serverActions">
+  <button type="button" id="serverRestart">Khởi động lại server</button>
+  <button type="button" id="serverStop" class="serverStop">Tắt app</button>
+ </div>
+ <p id="serverProgress" role="status" aria-live="polite"></p>
+ <div class="serverButtons" id="serverRetry" hidden><button type="button" id="checkServerAgain">Kiểm tra lại trạng thái</button></div>
+</dialog>
 <dialog id="botActivityDialog" class="coinDialog botActivityDialog">
  <div class="auditHeader"><h2>Nhật ký hoạt động bot · Live</h2><button type="button" id="closeBotActivity">Đóng</button></div>
  <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
@@ -2424,6 +2442,112 @@ const unifiedUI=(()=>{
  }
  by('openBotActivity').onclick=()=>{dialog.showModal();load();};by('closeBotActivity').onclick=()=>dialog.close();
  by('refreshBotActivity').onclick=load;symbol.onchange=load;filter.onchange=load;setInterval(load,5000);
+})();
+</script>
+<script id="serverLifecycleControls">
+(()=>{
+ const by=id=>document.getElementById(id);
+ const dialog=by('serverDialog'),actions=by('serverActions'),retry=by('serverRetry');
+ const progress=by('serverProgress'),dismiss=by('closeServerDialog');
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ let busy=false,pending=null;
+
+ function setBusy(value){
+  busy=value;
+  dismiss.disabled=value;
+  by('serverRestart').disabled=value;
+  by('serverStop').disabled=value;
+  by('checkServerAgain').disabled=value;
+ }
+ async function status(){
+  const response=await fetch('/api/app/status',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  if(!response.ok)throw Error('Server trả về HTTP '+response.status+'.');
+  const info=await response.json();
+  if(info.app!=='occ-futures'||!info.instanceId||!info.token)throw Error('Không nhận diện được server OCC.');
+  return info;
+ }
+ function closeStoppedTab(){
+  // Navigating also stops the dashboard's timers and the live chart in a tab the browser keeps open.
+  const page='<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OCC · Tắt app</title><style>body{color-scheme:dark;background:#0b1422;color:#e9f3ff;font:16px/1.5 system-ui;padding:8vh 8vw}h1{font-size:1.35rem}</style><h1>Server OCC đã nhận yêu cầu tắt</h1><p>Bạn có thể đóng tab này.</p></html>';
+  window.close();
+  if(!window.closed)window.location.replace(URL.createObjectURL(new Blob([page],{type:'text/html;charset=utf-8'})));
+ }
+ async function checkTransition(){
+  const deadline=Date.now()+60000;
+  let offline=0,current;
+  do{
+   await wait(750);
+   try{current=await status();offline=0;}
+   catch(error){
+    current=null;
+    // Browser fetch rejects on disconnect. An HTTP error or invalid status still means someone answered.
+    offline=error.name==='TypeError'?offline+1:0;
+    if(pending.action==='stop'&&pending.accepted&&offline>=2){closeStoppedTab();return;}
+    continue;
+   }
+   if(current.instanceId!==pending.instanceId&&current.state==='running'){
+    window.location.reload();return;
+   }
+   if(current.instanceId===pending.instanceId&&current.state===(pending.action==='stop'?'stopping':'restarting')){
+    pending.accepted=true;
+    progress.textContent=pending.action==='stop'?'Server đang dừng.':'Server đang khởi động lại. Tab sẽ tự tải lại.';
+   }
+  }while(Date.now()<deadline);
+  if(!pending.accepted&&current?.state==='running'&&current.instanceId===pending.instanceId){
+   pending=null;actions.hidden=false;
+   progress.textContent='Phiên server hiện tại vẫn đang chạy. Bạn có thể chọn lại thao tác.';
+   return;
+  }
+  progress.textContent=pending.action==='restart'
+   ?'Chưa thấy phiên server mới. Kiểm tra lại khi server sẵn sàng.'
+   :pending.accepted?'Server đã nhận yêu cầu tắt. Chưa xác minh được trạng thái cuối.':'Chưa xác minh được yêu cầu tắt. Kiểm tra lại trạng thái server.';
+  retry.hidden=false;
+ }
+ async function run(action){
+  if(busy||pending)return;
+  const question=action==='restart'?'Khởi động lại server OCC? Khi mở lại, AUTO sẽ tắt.':'Tắt server và đóng app OCC?';
+  if(!window.confirm(question+'\n\nTrong lúc server dừng, lệnh đang chờ trên Binance vẫn có thể khớp. Bot sẽ tạm ngừng theo dõi và dời SL.'))return;
+  setBusy(true);
+  try{
+   progress.textContent='Đang kiểm tra server…';
+   let current;
+   try{current=await status();}
+   catch(error){
+    if(error.name==='TypeError'||error.name==='TimeoutError')throw Error('Không kết nối được server OCC. Hãy kiểm tra xem app còn đang chạy.');
+    throw error;
+   }
+   if(current.state!=='running')throw Error('Server đang xử lý một yêu cầu khác.');
+   pending={action,instanceId:current.instanceId,accepted:false};
+   actions.hidden=true;
+   let response;
+   try{
+    response=await fetch('/control/app/'+action,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),
+     headers:{'Content-Type':'application/json','X-OCC-Local':'1','X-OCC-Lifecycle':current.token},body:'{}'});
+   }catch{/* The command may already have reached the server. Only poll from here. */}
+   if(response&&!response.ok){
+    const refusal=await response.json().catch(()=>({}));
+    pending=null;actions.hidden=false;
+    throw Error(refusal.error||'Server từ chối yêu cầu (HTTP '+response.status+').');
+   }
+   const result=await response?.json().catch(()=>null);
+   pending.accepted=response?.status===202&&result?.app==='occ-futures'&&result.instanceId===current.instanceId&&result.state===(action==='restart'?'restarting':'stopping');
+   progress.textContent=pending.accepted
+    ?action==='restart'?'Server đang khởi động lại. Tab sẽ tự tải lại.':'Server đang dừng.'
+    :'Chưa nhận được xác nhận. Đang kiểm tra server…';
+   await checkTransition();
+  }catch(error){progress.textContent=error.message;}
+  finally{setBusy(false);}
+ }
+ by('openServerControls').onclick=()=>dialog.showModal();
+ dismiss.onclick=()=>{if(!busy)dialog.close();};
+ dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+ by('serverRestart').onclick=()=>run('restart');
+ by('serverStop').onclick=()=>run('stop');
+ by('checkServerAgain').onclick=async()=>{
+  if(busy||!pending)return;
+  setBusy(true);retry.hidden=true;progress.textContent='Đang kiểm tra server…';
+  try{await checkTransition();}finally{setBusy(false);}
+ };
 })();
 </script>
 </body></html>

@@ -11,9 +11,9 @@ paper fixtures remain only as development/regression tests and are never execute
 ## Run on Windows
 
 1. Open [Windows Portable Actions](https://github.com/cuongihere/occ-trading/actions/workflows/windows-portable.yml) and select a successful run.
-2. Download the `OCC_Portable_Windows_x64` artifact, extract its inner ZIP, and run `START_WINDOWS.bat`.
+2. Download the `OCC_Portable_Windows_x64` artifact, extract its inner ZIP, and double-click `START_WINDOWS.vbs` to open the dashboard with the server running in the background.
 3. Dashboard: `http://127.0.0.1:8080/binance`. Live AUTO stays OFF until explicitly enabled.
-4. Preserve `data/` when upgrading; it holds encrypted credentials and live order checkpoints.
+4. Preserve `data/` when upgrading. It holds encrypted credentials and live order checkpoints. After copying new application code into the running install, choose **Hệ thống → Khởi động lại server** to reload the same dashboard. Use **Hệ thống → Tắt app** to stop the server and close the launcher-managed window. Stop the old version first when replacing the Windows runtime or launcher.
 
 ## Binance Square (optional)
 

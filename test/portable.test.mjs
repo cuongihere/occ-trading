@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read = path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 test('portable launcher bootstraps local verified runtime',()=>{
- const bat=read('START_WINDOWS.bat'),script=read('BOOTSTRAP_RUNTIME.ps1');
- assert.match(bat,/BOOTSTRAP_RUNTIME\.ps1/i);
- assert.match(bat,/runtime\\node\.exe/i);
- assert.doesNotMatch(bat,/npm install|winget|choco install/i);
+ const bat=read('START_WINDOWS.bat'),hidden=read('START_WINDOWS.vbs');
+ const launcher=read('RUN_WINDOWS.ps1'),script=read('BOOTSTRAP_RUNTIME.ps1');
+ assert.match(bat,/WindowStyle Hidden.*RUN_WINDOWS\.ps1/i);
+ assert.match(hidden,/RUN_WINDOWS\.ps1.*0, False/i);
+ assert.match(launcher,/BOOTSTRAP_RUNTIME\.ps1/i);
+ assert.match(launcher,/runtime\\node\.exe/i);
+ assert.doesNotMatch(bat+hidden+launcher,/npm install|winget|choco install/i);
  assert.match(script,/nodejs\.org\/dist\//i);
  assert.match(script,/Get-FileHash/i);
  assert.match(script,/ZIP SHA256 mismatch/i);
@@ -33,7 +36,7 @@ test('Windows workflow tests and bundles all required runtime files',()=>{
  const build=read('BUILD_PORTABLE.ps1'),workflow=read('.github/workflows/windows-portable.yml');
  for(const file of ['server.mjs','server-feed.mjs','occ-signal-engine.mjs',
   'square-publisher.mjs','square-chart-render.mjs','START_WINDOWS.bat',
-  'BOOTSTRAP_RUNTIME.ps1','occ-pnl-worker.mjs'])
+  'START_WINDOWS.vbs','RUN_WINDOWS.ps1','BOOTSTRAP_RUNTIME.ps1','occ-pnl-worker.mjs'])
   assert.ok(build.includes("'"+file+"'"),'missing build asset: '+file);
  assert.match(workflow,/node --test/);
  assert.match(workflow,/BUILD_PORTABLE\.ps1/);
@@ -64,11 +67,10 @@ test('Unified Futures keeps isolated execution and packages read-only Square sca
 });
 
 test('Windows portable must not package Paper Trading code',()=>{
- const build=read('BUILD_PORTABLE.ps1'),start=read('START_WINDOWS.bat');
+ const build=read('BUILD_PORTABLE.ps1'),start=read('RUN_WINDOWS.ps1');
  for(const item of ['dashboard.html','store.mjs','stats.mjs','engine.mjs']){
   assert.ok(!build.includes("'"+item+"'"),'paper module packaged: '+item);
  }
- assert.match(start,/OCC BTCUSDT FUTURES/i);
  assert.match(start,/\/binance/);
  assert.doesNotMatch(start,/Simulation starts|OCC PAPER|No real orders/);
 });

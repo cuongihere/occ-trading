@@ -76,7 +76,7 @@ export class OccSquareScanner{
   this.engines=new Map();this.symbols=[];this.universeAt=0;this.running=null;
   this.lastBucket=null;this.lastScanAt=null;this.scanned=0;this.warmed=0;
   this.lastError=null;this.blockedUntil=0;this.lastCandidates=0;
-  this.lastPostResult=null;
+  this.lastPostResult=null;this.stopping=false;
  }
  save(){
   if(this.seen.size>1600)this.seen=new Set([...this.seen].slice(-1600));
@@ -177,8 +177,9 @@ export class OccSquareScanner{
   }
   return out;
  }
+ stop(){this.stopping=true;}
  async tick({force=false}={}){
-  if(!this.config.enabled||!this.publisher.keyExists()||this.clock()<this.blockedUntil)return this.status();
+  if(this.stopping||!this.config.enabled||!this.publisher.keyExists()||this.clock()<this.blockedUntil)return this.status();
   if(this.running)return this.running;
   const now=this.clock(),bucket=Math.floor((now-60000)/M15);
   // Require at least 60 seconds after bar close before scanning a complete M15.
@@ -190,7 +191,7 @@ export class OccSquareScanner{
     let next=0,errors=0;
     const proposals=[];
     const worker=async()=>{
-     while(next<this.symbols.length&&this.config.enabled&&this.clock()>=this.blockedUntil){
+     while(!this.stopping&&next<this.symbols.length&&this.config.enabled&&this.clock()>=this.blockedUntil){
       const item=this.symbols[next++];
       if(this.excludeSymbols().has(item.symbol)||
          this.scope==='WATCHLIST'&&!this.config.symbols.includes(item.symbol))continue;
@@ -214,10 +215,10 @@ export class OccSquareScanner{
     // Prefer volume + freshness for public posts, not any profitability claim.
     const qualified=proposals.filter(x=>x.quoteVolumeUSDT>=this.config.minQuoteVolumeUSDT)
      .sort((a,b)=>b.quoteVolumeUSDT-a.quoteVolumeUSDT);
-    if(this.config.enabled&&this.publisher.keyExists()){
+    if(!this.stopping&&this.config.enabled&&this.publisher.keyExists()){
      let slots=Math.min(this.config.maxPerCycle,this.status().dailyRemaining);
      for(const s of qualified){
-      if(!this.config.enabled||!this.publisher.keyExists()||slots<=0)break;
+      if(this.stopping||!this.config.enabled||!this.publisher.keyExists()||slots<=0)break;
       if(this.excludeSymbols().has(s.symbol)||
          this.scope==='WATCHLIST'&&!this.config.symbols.includes(s.symbol))continue;
       if(this.clock()-s.at>maxAge)continue;

@@ -9,7 +9,7 @@ if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -F
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $files = @(
-    'START_WINDOWS.bat','BOOTSTRAP_RUNTIME.ps1',
+    'START_WINDOWS.vbs','START_WINDOWS.bat','RUN_WINDOWS.ps1','BOOTSTRAP_RUNTIME.ps1',
     'CHECK_BINANCE_WINDOWS.bat','CHECK_BINANCE.ps1','CHECK_BINANCE.mjs','binance-account.mjs','binance-live-stats.mjs','occ-pnl-worker.mjs','futures-live-history.mjs','BINANCE_API_SETUP.md',
     'futures-transport.mjs','futures-sizing.mjs','futures-symbol-filters.mjs','futures-order-plan.mjs','futures-lifecycle.mjs','futures-protection-plan.mjs','futures-protection-orchestrator.mjs','futures-protection-checkpoint.mjs','futures-browser-service.mjs','futures-limit-entry.mjs','futures-protection-repair.mjs','futures-reversal-recovery.mjs','futures-step-stop.mjs','futures-managed-stop.mjs','futures-closed-checkpoint.mjs','futures-flat-proof.mjs','futures-credential-vault.mjs','futures-position-analysis.mjs','futures-compact-pnl.mjs','futures-manual-exit.mjs','FUTURES_EXECUTION_STATUS.md',
     'server.mjs','server-feed.mjs','unified-portfolio.mjs','btc-market-quote.mjs','futures-chart-compare.mjs','futures-chart-lifecycle.mjs','occ-signal-engine.mjs','occ-square-scanner.mjs','square-publisher.mjs','square-chart-render.mjs',

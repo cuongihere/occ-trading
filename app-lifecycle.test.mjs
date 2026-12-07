@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:net';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {DatabaseSync} from 'node:sqlite';
+
+async function until(read){
+ const deadline=Date.now()+10000;
+ do{
+  const value=await read();
+  if(value)return value;
+  await delay(25);
+ }while(Date.now()<deadline);
+ throw Error('Timed out waiting for OCC lifecycle');
+}
+function processExists(pid){
+ try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}
+}
+async function setup(t,{supervised}){
+ const dir=mkdtempSync(join(tmpdir(),'occ shutdown '));
+ const socket=createServer();
+ socket.listen(0,'127.0.0.1');
+ await once(socket,'listening');
+ const port=socket.address().port;
+ await new Promise(resolve=>socket.close(resolve));
+ const url='http://127.0.0.1:'+port;
+ // A disconnected tab must not abandon a submitted operation halfway through.
+ // Block the exchange method locally, even if this test runs on a connected PC.
+ const fixture=join(dir,'offline.mjs');
+ writeFileSync(fixture,`
+  import {BrowserFutures} from ${JSON.stringify(new URL('./futures-browser-service.mjs',import.meta.url).href)};
+  import {appendFileSync,existsSync,writeFileSync} from 'node:fs';
+  import {join} from 'node:path';
+  import {setTimeout as delay} from 'node:timers/promises';
+  const dir=process.env.DATA_DIR;
+  appendFileSync(join(dir,'processes'),process.pid+'\\n');
+  process.on('exit',code=>writeFileSync(join(dir,'exit-'+process.pid),String(code)));
+  globalThis.fetch=async()=>{throw Error('Offline lifecycle fixture');};
+  BrowserFutures.prototype.manualMarketExit=async function(){
+   writeFileSync(join(dir,'started'),'');
+   while(!existsSync(join(dir,'release')))await delay(10);
+   writeFileSync(join(dir,'finished'),'');
+   return {ok:true};
+  };
+ `);
+ const intent=JSON.stringify({phase:'LIMIT_PENDING',symbol:'BTCUSDT',orderId:'123',clientId:'fixture'});
+ writeFileSync(join(dir,'futures-live-intent.json'),intent);
+ const child=spawn(process.execPath,['--import',pathToFileURL(fixture).href,fileURLToPath(new URL('./server.mjs',import.meta.url))],{
+  env:{...process.env,OCC_SUPERVISED:supervised?'1':'0',PORT:String(port),DATA_DIR:dir},stdio:'ignore'
+ });
+ const exit=once(child,'exit');
+ t.after(async()=>{
+  writeFileSync(join(dir,'release'),'');
+  // Cover a failing assertion after an unmanaged restart as well.
+  const file=join(dir,'processes');
+  const pids=new Set([child.pid,...(existsSync(file)?readFileSync(file,'utf8').trim().split('\n').map(Number):[])]);
+  for(const pid of pids){
+   if(pid&&!existsSync(join(dir,'exit-'+pid)))try{process.kill(pid,'SIGTERM');}catch{}
+  }
+  await exit;
+  if(process.platform==='win32')await until(()=>[...pids].every(pid=>!pid||!processExists(pid)));
+  rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+ });
+ const status=async()=>{
+  try{
+   const res=await fetch(url+'/api/app/status');
+   if(res.ok)return res.json();
+  }catch{}
+  return null;
+ };
+ const post=(path,token,options={})=>fetch(url+path,{
+  method:'POST',headers:{origin:url,'x-occ-local':'1','x-occ-lifecycle':token,'content-type':'application/json',...options.headers},
+  body:'{}',signal:options.signal
+ });
+ const first=await until(status);
+ return {dir,url,child,exit,status,post,first,intent};
+}
+
+test('supervised restart authenticates the request and holds the data lock until a disconnected client’s operation finishes',{timeout:20000},async t=>{
+ const {dir,url,child,exit,status,post,first,intent}=await setup(t,{supervised:true});
+ assert.equal(first.app,'occ-futures');
+ assert.equal(first.state,'running');
+ assert.equal((await fetch(url+'/api/app/status',{headers:{origin:'https://example.test'}})).status,403);
+ const path='/control/app/restart';
+ for(const options of [{origin:'https://example.test'},{'x-occ-local':'0'},{'x-occ-lifecycle':'stale'}]){
+  assert.equal((await post(path,first.token,{headers:options})).status,403);
+ }
+ const controller=new AbortController();
+ const mutation=post('/control/live/manual-exit',first.token,{signal:controller.signal}).catch(()=>{});
+ await until(()=>existsSync(join(dir,'started')));
+ controller.abort();await mutation;
+ const accepted=await post(path,first.token);
+ assert.equal(accepted.status,202);
+ assert.deepEqual(await accepted.json(),{app:'occ-futures',instanceId:first.instanceId,state:'restarting'});
+ await delay(150);
+ const draining=await status();
+ assert.equal(draining.instanceId,first.instanceId);
+ assert.equal(draining.state,'restarting');
+ assert.equal((await post('/control/app/stop',first.token)).status,409);
+ assert.equal((await post('/control/live/manual-exit',first.token)).status,409);
+ assert.equal(child.exitCode,null);
+ const lock=new DatabaseSync(join(dir,'runner-lock.sqlite'));
+ try{assert.throws(()=>lock.exec('BEGIN EXCLUSIVE'),/locked/);}finally{lock.close();}
+ writeFileSync(join(dir,'release'),'');
+ assert.deepEqual(await exit,[75,null]);
+ assert.ok(existsSync(join(dir,'finished')));
+ assert.equal(readFileSync(join(dir,'futures-live-intent.json'),'utf8'),intent);
+ const released=new DatabaseSync(join(dir,'runner-lock.sqlite'));
+ try{released.exec('BEGIN EXCLUSIVE; ROLLBACK');}finally{released.close();}
+});
+
+test('direct node restart creates a new instance with AUTO OFF and rejects the old stop token',{timeout:20000},async t=>{
+ const {dir,url,exit,status,post,first,intent}=await setup(t,{supervised:false});
+ const restarted=await post('/control/app/restart',first.token);
+ assert.equal(restarted.status,202);
+ assert.deepEqual(await exit,[0,null]);
+ const next=await until(async()=>{
+  const current=await status();
+  if(current?.state==='running'&&current.instanceId!==first.instanceId)return current;
+ });
+ assert.notEqual(next.token,first.token);
+ assert.equal((await post('/control/app/stop',first.token)).status,403);
+ const trading=await (await fetch(url+'/api/unified/status')).json();
+ assert.equal(trading.armedCount,0);
+ assert.equal(trading.rows[0].pendingLimit.orderId,'123');
+ assert.equal((await post('/control/app/stop',next.token)).status,202);
+ const pids=readFileSync(join(dir,'processes'),'utf8').trim().split('\n');
+ assert.equal(pids.length,2);
+ const stopped=join(dir,'exit-'+pids[1]);
+ await until(()=>existsSync(stopped));
+ assert.equal(readFileSync(stopped,'utf8'),'0');
+ assert.equal(await status(),null);
+ assert.equal(readFileSync(join(dir,'futures-live-intent.json'),'utf8'),intent);
+});

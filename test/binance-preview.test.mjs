@@ -411,7 +411,7 @@ test('App safely clears only OCC checkpoint orphaned SL TP after FLAT and persis
  assert.match(html,/id="historySyncStatus"/);
  assert.match(html,/request\('history-refresh'\)/);
  assert.match(server,/control\/live\/history-refresh/);
- assert.match(server,/const liveHistoryRefresh=setInterval/);
+ assert.match(server,/periodically\('Binance OCC history',60000,\(\)=>browserFutures\.refreshRealHistory\(\)\)/);
  assert.match(svc,/async reconcileVerifiedClosedPosition\(\{internalLock=false\}=\{\}\)/);
  assert.match(svc,/STALE_ALGO_CANCEL_SENDING/);
  assert.match(svc,/algo\.clientAlgoId!==old\.clientId/);
@@ -452,7 +452,7 @@ test('Windows portable bundles the LIMIT executor imported by Futures service',(
  const service=read('futures-browser-service.mjs'),portfolio=read('unified-portfolio.mjs');
  assert.match(builder,/'futures-limit-entry\.mjs'/);
  assert.match(service,/import\s+\{[^}]*\binstallLimitEntry\b[^}]*\}\s+from\s+['"]\.\/futures-limit-entry\.mjs['"]/);
- assert.match(read('server.mjs'),/setInterval\(\(\)=>portfolio\.pollLimits\(\)[^\n]*,2500\)/);
+ assert.match(read('server.mjs'),/periodically\('LIMIT monitor',2500,\(\)=>portfolio\.pollLimits\(\)\)/);
  const pollLimits=portfolio.slice(portfolio.indexOf('async pollLimits()'),portfolio.indexOf('async monitor()'));
  assert.match(pollLimits,/for\(const \[symbol,s\] of this\.sessions\(\)\)if\(s\.api&&s\.pendingLimit\)/);
  assert.match(pollLimits,/await this\.runMaintenance\(symbol,'pollLimit'\)/);
