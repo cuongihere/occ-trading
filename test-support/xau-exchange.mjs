@@ -8,7 +8,7 @@ import {FuturesTransport} from '../futures-transport.mjs';
 // Real service, transport validation and protection coordinator; only the HTTP
 // boundary is replaced. These responses model independent exchange snapshots,
 // so order FILLED can precede positionRisk/openOrders propagation.
-export async function setup(t,{fillImmediately=false,failFirstOrderRead=false,riskLag=0,openOrderLag=0,holdOrderReadsAfterAck=false,allowMarketEntry=false}={}){
+export async function setup(t,{fillImmediately=false,failFirstOrderRead=false,riskLag=0,openOrderLag=0,holdOrderReadsAfterAck=false,allowMarketEntry=false,symbol='XAUUSDT'}={}){
  const dir=mkdtempSync(join(tmpdir(),'occ-xau-reconcile-'));
  const state={entry:null,qty:0,algos:[],orders:new Map(),calls:[],nextId:26424241958,nextAlgo:28000000000,
   riskLag,openOrderLag,orderReadFailures:0,fillImmediately,failFirstOrderRead,holdOrderReadsAfterAck,allowMarketEntry,
@@ -29,14 +29,14 @@ export async function setup(t,{fillImmediately=false,failFirstOrderRead=false,ri
   else if(path==='/fapi/v2/account')body={canTrade:true,totalWalletBalance:String(state.wallet),
    totalMarginBalance:String(state.wallet),totalUnrealizedProfit:'0.00000000',totalInitialMargin:state.qty?'199.547712':'0',
    assets:[{asset:'USDT',walletBalance:String(state.wallet),availableBalance:String(state.wallet-(state.qty?199.547712:0))}],
-   positions:[{symbol:'BTCUSDT',positionSide:'BOTH',positionAmt:'0.000'},
-    {symbol:'ETHUSDT',positionSide:'BOTH',positionAmt:'0.000'},
-    {symbol:'XAUUSDT',positionSide:'BOTH',positionAmt:state.qty.toFixed(3)}]};
+   positions:[...['BTCUSDT','ETHUSDT'].filter(other=>other!==symbol).map(other=>({
+    symbol:other,positionSide:'BOTH',positionAmt:'0.000'
+   })),{symbol,positionSide:'BOTH',positionAmt:state.qty.toFixed(3)}]};
   else if(path==='/fapi/v1/positionSide/dual')body={dualSidePosition:false};
-  else if(path==='/fapi/v1/symbolConfig')body=[{symbol:'XAUUSDT',marginType:'ISOLATED',leverage:state.leverage,isAutoAddMargin:'false'}];
+  else if(path==='/fapi/v1/symbolConfig')body=[{symbol,marginType:'ISOLATED',leverage:state.leverage,isAutoAddMargin:'false'}];
   else if(path==='/fapi/v3/positionRisk'){
    if(state.qty&&state.riskLag>0){state.riskLag--;body=[];}
-   else body=state.qty?[{symbol:'XAUUSDT',positionSide:'BOTH',positionAmt:state.qty.toFixed(3),
+   else body=state.qty?[{symbol,positionSide:'BOTH',positionAmt:state.qty.toFixed(3),
     entryPrice:String(state.entryPrice),breakEvenPrice:String(state.entryPrice),markPrice:String(state.marketPrice),
     unRealizedProfit:'0.07644000',liquidationPrice:'2934.12000000',marginAsset:'USDT',
     notional:'997.81500000',isolatedWallet:'199.54771200',updateTime:Date.now()}]:[];
@@ -46,12 +46,12 @@ export async function setup(t,{fillImmediately=false,failFirstOrderRead=false,ri
    else body=state.entry&&['NEW','PARTIALLY_FILLED'].includes(state.entry.status)?[{...state.entry}]:[];
   }else if(path==='/fapi/v1/openAlgoOrders')body=state.algos.map(a=>({...a}));
   else if(path==='/fapi/v1/exchangeInfo')body={symbols:[{
-   symbol:'XAUUSDT',contractType:'TRADIFI_PERPETUAL',status:'TRADING',quoteAsset:'USDT',marginAsset:'USDT',
+   symbol,contractType:symbol==='XAUUSDT'?'TRADIFI_PERPETUAL':'PERPETUAL',status:'TRADING',quoteAsset:'USDT',marginAsset:'USDT',
    filters:[{filterType:'LOT_SIZE',stepSize:'0.001',minQty:'0.001',maxQty:'1000.000'},
     {filterType:'MARKET_LOT_SIZE',stepSize:'0.001',minQty:'0.001',maxQty:'1000.000'},
     {filterType:'PRICE_FILTER',tickSize:'0.01'},{filterType:'MIN_NOTIONAL',notional:'5'}]
   }]};
-  else if(path==='/fapi/v1/ticker/price')body={symbol:'XAUUSDT',price:String(state.marketPrice),time:Date.now()};
+  else if(path==='/fapi/v1/ticker/price')body={symbol,price:String(state.marketPrice),time:Date.now()};
   else if(path==='/fapi/v1/order'&&method==='POST'){
    if(p.type==='MARKET'&&p.reduceOnly==='true'&&state.rejectClose)
     return {ok:false,status:400,json:async()=>({code:-2010,msg:'Mock close rejected'})};
@@ -106,8 +106,8 @@ export async function setup(t,{fillImmediately=false,failFirstOrderRead=false,ri
  };
  const api=new FuturesTransport({apiKey:'mock-xau-key',apiSecret:'mock-xau-secret',fetchFn,
   environment:'production',productionConsent:'I_ACCEPT_LIVE_BTCUSDT',
-  allowedSymbols:['XAUUSDT'],unifiedConsent:'OCC_UNIFIED_SYMBOL_EXECUTOR'});
- const s=new BrowserFutures({dataDir:dir,symbol:'XAUUSDT',transportFactory:()=>api,
+  allowedSymbols:[symbol],unifiedConsent:'OCC_UNIFIED_SYMBOL_EXECUTOR'});
+ const s=new BrowserFutures({dataDir:dir,symbol,transportFactory:()=>api,
   credentialVault:{exists:()=>false,load:()=>null,save:()=>{},delete:()=>{}}});
  t.after(()=>{api.close();rmSync(dir,{recursive:true,force:true});});
  await s.connect({apiKey:'mock-xau-key',apiSecret:'mock-xau-secret',environment:'production'});

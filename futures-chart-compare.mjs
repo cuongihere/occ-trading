@@ -42,6 +42,22 @@ export function readVerifiedChartHistory(path,since=Date.now()-30*86400000){
 export function readVerifiedChartFills(path,since=Date.now()-14*86400000){
  return readVerifiedChartHistory(path,since).fills;
 }
+export function projectVerifiedChartPosition(snapshot){
+ if(snapshot?.status!=='open')return null;
+ const owned=snapshot.ownershipVerified===true;
+ const levels=snapshot.levels||[];
+ const singleStop=snapshot.slProtected===true&&levels.filter(x=>x.active&&x.role==='SL').length===1;
+ const verified=owned?levels.filter(x=>x.active===true&&x.confirmed===true&&x.id!=null&&
+  ['BOT_ĐANG_QUẢN_LÝ','KHỚP_CHECKPOINT'].includes(x.origin)&&
+  (x.role!=='SL'||singleStop)&&Number.isFinite(Number(x.price))&&Number(x.price)>0):[];
+ return {verified:owned,fetchedAt:snapshot.fetchedAt,side:snapshot.position?.side||null,
+  quantityBTC:snapshot.position?.quantityBTC||null,entryPrice:owned?snapshot.position?.entryPrice:null,
+  levels:verified.map(x=>({
+   role:x.role==='SL'?'SL':(/-(TP[123])$/.exec(String(x.clientId||''))?.[1]||x.role),
+   step:x.role==='SL'&&[1,2].includes(x.step)?x.step:null,
+   price:x.price,quantityBTC:x.quantityBTC,algoId:x.id,status:x.status,origin:x.origin
+  }))};
+}
 export function buildOCCChartComparison({h4,m15,fills=[],signalLinks=[],settings={},now=Date.now(),symbol='BTCUSDT'}){
  if(!Array.isArray(h4)||!Array.isArray(m15)||!Array.isArray(fills)||
     !Array.isArray(signalLinks))throw Error('Binance candles/fills unavailable');

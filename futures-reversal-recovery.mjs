@@ -2,6 +2,7 @@
 // Exchange execution and REST position/order snapshots need not settle together.
 import {existsSync,readFileSync} from 'node:fs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
+import {recordedProtectionLeg,matchesManagedStop} from './futures-managed-stop.mjs';
 
 const ACTIVE=new Set(['NEW','ACCEPTED','PENDING_NEW']);
 const TERMINAL=new Set(['CANCELED','EXPIRED','REJECTED','FINISHED']);
@@ -32,8 +33,7 @@ function protectionRecord(s,saved,managed=saved){
   throw Error('Checkpoint đảo chiều OCC chưa xác minh; không hủy SL/TP');
  const expected=new Map(),roles=new Set();
  for(const item of [saved.stop,...saved.tps]){
-  if(!item?.id||!['SL','TP1','TP2','TP3'].includes(item.role)||roles.has(item.role)||
-     item.clientId!==(entry.algoPrefix||entry.clientPrefix)+'-'+item.role||expected.has(String(item.id)))
+  if(!recordedProtectionLeg(entry,item)||roles.has(item.role)||expected.has(String(item.id)))
    throw Error('ID SL/TP không khớp checkpoint OCC');
   roles.add(item.role);expected.set(String(item.id),item);
  }
@@ -43,21 +43,26 @@ function protectionRecord(s,saved,managed=saved){
   throw Error('Checkpoint SL/TP trên đĩa khác vị thế OCC đang quản lý');
  return {saved,entry,expected,closeSide:entry.side==='LONG'?'SELL':'BUY'};
 }
-function assertAlgo(s,owned,algo,{terminal=false}={}){
+function assertAlgo(s,owned,algo,{terminal=false,allowTriggering=false}={}){
  const item=owned.expected.get(String(algo?.algoId)),stop=item?.role==='SL';
  if(!item||algo.symbol!==s.symbol||algo.clientAlgoId!==item.clientId||
     algo.positionSide!=='BOTH'||algo.side!==owned.closeSide||
-    (stop?((algo.orderType||algo.type)!=='STOP_MARKET'||!yes(algo.closePosition)):
+    (stop?!matchesManagedStop(algo,item):
      ((algo.orderType||algo.type)!=='TAKE_PROFIT_MARKET'||!yes(algo.reduceOnly)))||
-    !(terminal?TERMINAL:ACTIVE).has(algo.algoStatus))
+    (!(terminal?TERMINAL:ACTIVE).has(algo.algoStatus)&&
+     !(allowTriggering&&['TRIGGERING','TRIGGERED'].includes(algo.algoStatus))))
   throw Error('SL/TP ngoài OCC hoặc khác ID/trạng thái đã xác minh; không tự hủy');
  return algo;
 }
-export function verifyReversalAlgos(s,owned,rows){
+export function verifyTerminalProtectionLeg(s,owned,algo,id){
+ if(!same(algo?.algoId,id))throw Error('Binance trả sai ID SL/TP cần đối soát');
+ return assertAlgo(s,owned,algo,{terminal:true});
+}
+export function verifyReversalAlgos(s,owned,rows,options){
  if(!Array.isArray(rows))throw Error('Không đọc được SL/TP '+s.symbol);
  const seen=new Set();
  for(const algo of rows){
-  assertAlgo(s,owned,algo);
+  assertAlgo(s,owned,algo,options);
   if(seen.has(String(algo.algoId)))throw Error('Trùng ID SL/TP Binance');
   seen.add(String(algo.algoId));
  }

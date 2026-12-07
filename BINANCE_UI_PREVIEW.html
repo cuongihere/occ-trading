@@ -748,6 +748,9 @@ body:not(.coinAlt) #altPositionSection{display:none!important}
 .coinForm{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .coinForm label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:#bfd8e8}
 .coinForm input,.coinForm select{width:100%;min-width:0;padding:5px;border-radius:5px;background:#0b1d2e;color:#ecf8ff;border:1px solid #41627c}
+.autoConfigBody .stepStopOption,.coinForm .stepStopOption{display:flex;flex-direction:row;align-items:flex-start;gap:8px;grid-column:1/-1;margin:8px 0;line-height:1.4}
+.stepStopOption input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;margin:1px 0;accent-color:#8cdfac}
+.stepStopOption small{display:block;color:#a9bdd0;font-size:11px}
 .coinButtons{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
 @media(max-width:900px){.altRisk{grid-template-columns:repeat(3,minmax(0,1fr))}.coinForm{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
@@ -995,6 +998,7 @@ body.coinAlt #altAutoControl{display:none!important}
    <span>Đảo chiều theo OCC <strong id="reverseState">OFF</strong></span>
    <small>OFF: giữ đến SL/TP</small>
   </label>
+  <label class="stepStopOption"><input id="stepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL về giá vào. TP2 khớp đủ → SL về giá TP1.</small></span></label>
   <div id="sizingAlert" class="sizingAlert unavailable" role="status" aria-live="polite">Đang kiểm tra khối lượng TP1/TP2/TP3 theo Binance…</div>
   <div class="settingActions"><div class="row"><button id="save" class="primary">Lưu cấu hình</button>
 <button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button></div>
@@ -1156,6 +1160,7 @@ body.coinAlt #altAutoControl{display:none!important}
   <label>Mốc LIMIT<select id="coinLimitBasis"><option value="OCC_CROSS">Giá giao cắt</option><option value="M15_CLOSE">Giá đóng nến</option><option value="OCC_TRIGGER">Giá kích hoạt</option></select></label>
   <label>Lệch LIMIT (%)<input id="coinLimitOffset" type="number" step="any"></label>
   <label>Chờ LIMIT (s)<input id="coinLimitWait" type="number" step="1"></label>
+  <label class="stepStopOption"><input id="coinStepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL về giá vào. TP2 khớp đủ → SL về giá TP1.</small></span></label>
  </div>
  <p class="small">Cùng logic OCC BTC; mỗi mã có ký quỹ, leverage, SL/TP và checkpoint riêng. Không sửa khi vị thế/lệnh chưa đối soát.</p>
  <div id="coinSettingsMsg" class="small" style="color:#fac99a"></div>
@@ -1246,6 +1251,7 @@ const val=id=>$(id).value.trim()===''?NaN:Number($(id).value);
 function config(){return {side:$('side').value,marginUSDT:val('marginUSDT'),leverage:val('leverage'),
  slPercent:val('sl'),tpMode:$('mode').value,tp1Val:val('tp1'),tp2Val:val('tp2'),
  tp3Val:val('tp3'),tp1Qty:val('q1'),tp2Qty:val('q2'),reverseOnSignal:$('reverseToggle').checked,
+ stepStopEnabled:$('stepStopEnabled').checked,
  entryMode:$('entryMode').value,limitBasis:$('limitBasis').value,
  limitOffsetPct:val('limitOffsetPct'),limitWaitSeconds:val('limitWaitSeconds')};}
 function applyConfig(c){
@@ -1256,6 +1262,7 @@ function applyConfig(c){
    if($(id))$(id).value=value??'';
  updateLimitPriceControls();
  $('reverseToggle').checked=c.reverseOnSignal===true;
+ $('stepStopEnabled').checked=c.stepStopEnabled===true;
  $('reverseState').textContent=c.reverseOnSignal===true?'ON':'OFF';
  quantities();
 }
@@ -1272,7 +1279,7 @@ function updateAutoConfigSnapshot(){
   display(val('marginUSDT'))+' USDT · '+display(val('leverage'),0)+'x · '+direction+
   ' · SL '+display(val('sl'))+'% · TP '+
   [val('tp1'),val('tp2'),val('tp3')].map(v=>display(v)).join('/')+unit+
-  ' · Đảo chiều '+($('reverseToggle').checked?'MARKET ON':'OFF')+
+  ($('stepStopEnabled').checked?' · Dời SL theo TP':'')+' · Đảo chiều '+($('reverseToggle').checked?'MARKET ON':'OFF')+
  ' · '+($('entryMode').value==='LIMIT_PULLBACK'?
  ($('limitBasis').value==='OCC_TRIGGER'?'LIMIT giá kích hoạt OCC/'+fmt(val('limitWaitSeconds'),0)+'s':
  'LIMIT '+fmt(val('limitOffsetPct'),2)+'%/'+fmt(val('limitWaitSeconds'),0)+'s'):'MARKET');
@@ -1323,7 +1330,7 @@ async function saveConfig(force=false){
  try{await request('config',config());$('settingStatus').textContent='Đã lưu vào máy ✓';return true;}
  catch(e){$('settingStatus').textContent='Chưa lưu: '+e.message;return false;}
 }
-for(const id of [...numbers,'side','mode','entryMode','limitBasis']){
+for(const id of [...numbers,'side','mode','entryMode','limitBasis','stepStopEnabled']){
  $(id).addEventListener('input',()=>{
   editingUntil=Date.now()+1500;updateLimitPriceControls();quantities();scheduleSizingValidation();
   $('settingStatus').textContent='Đang sửa…';
@@ -1761,10 +1768,10 @@ function showPositionAnalysis(data){
   for(const role of ['SL','TP1','TP2','TP3']){
    const row=$('compact'+role+'price').closest('.compactRow');
    row.hidden=false; // Missing/foreign orders are shown as missing, never backfilled from settings.
-   const matching=(data.levels||[]).filter(x=>x.clientId?.endsWith('-'+role));
+   const matching=(data.levels||[]).filter(x=>role==='SL'?x.active&&x.role==='SL':x.clientId?.endsWith('-'+role));
    const verified=matching.filter(x=>x.active&&x.confirmed&&
-    x.origin!=='CHƯA_XÁC_MINH'&&x.id!=null);
-   const found=matching.length===1&&verified.length===1?verified[0]:null;
+    ['BOT_ĐANG_QUẢN_LÝ','KHỚP_CHECKPOINT'].includes(x.origin)&&x.id!=null);
+   const found=matching.length===1&&verified.length===1&&(role!=='SL'||data.slProtected===true)?verified[0]:null;
    if(!found){
     const reason=matching.length>1?'Nhiều lệnh '+role+' trùng mã trên Binance':
      matching.length===1?'Có lệnh '+role+' nhưng chưa xác minh OCC':
@@ -1778,9 +1785,9 @@ function showPositionAnalysis(data){
    $('compact'+role+'price').textContent=fmt(found.price,2);
    $('compact'+role+'pnl').textContent=signedUSDT(found.grossUSDT);
    $('compact'+role+'pnl').className=found.grossUSDT>0?'positive':found.grossUSDT<0?'negative':'';
-   $('compact'+role+'share').textContent=fmt(role==='SL'?100:found.sharePercent,2)+
+   $('compact'+role+'share').textContent=fmt(found.sharePercent,2)+
     '% · '+fmt(found.quantityBTC,6)+' BTC';
-   $('compact'+role+'meta').textContent='Algo #'+found.id+' · '+found.status+
+   $('compact'+role+'meta').textContent=(role==='SL'&&[1,2].includes(found.step)?'Sau TP'+found.step+' · ':'')+'Algo #'+found.id+' · '+found.status+
     (found.workingType?' · '+found.workingType:'');
    row.title='Binance Algo #'+found.id+' | Client ID: '+found.clientId+
     ' | Trạng thái: '+found.status+' | Giá kích hoạt từ Binance: '+found.price;
@@ -2009,7 +2016,7 @@ setInterval(squareRefresh,30000);
 // every additional symbol uses the SAME protected OCC executor and chart.
 const unifiedUI=(()=>{
  const el=id=>document.getElementById(id);
- let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0,watchSignature='';
+ let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0,positionReadId=0,watchSignature='';
  const pendingAuto=new Set();
  let btcStatus=null,altActionMessage='';
  const pendingReconcile=new Set(),reconcileMessages=new Map();
@@ -2111,6 +2118,7 @@ const unifiedUI=(()=>{
   el('autoConfigDetails').open=false;
   if(el('coinSettingsDialog').open)el('coinSettingsDialog').close();
   selected=symbol;analysis=null;lastRead=0;altActionMessage='';
+  el('altOrderLevels').replaceChildren();
   const alt=symbol!=='BTCUSDT';
   document.body.classList.toggle('coinAlt',alt);
   el('altPositionSection').hidden=!alt;
@@ -2169,7 +2177,7 @@ const unifiedUI=(()=>{
   el('selectedChartLive').textContent=latest?
    'Live '+selected+': '+latest.side+' · '+new Date(latest.time).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})+' · '+latest.message+' | L/S lịch sử trên chart chỉ để tham chiếu.':
    selected+': '+(row.market?.ready?'Đang theo dõi nến đóng M15':'Chờ WebSocket đồng bộ')+' · Chưa có tín hiệu live trong phiên này. L/S lịch sử trên chart chỉ để tham chiếu.';
-  el('selectedConfigOverview').textContent=c ? `${c.marginUSDT??'—'} USDT · ${c.leverage??'—'}x · ${c.side??'—'}\n${c.entryMode??'—'} · SL ${c.slPercent??'—'}%\nTP ${c.tp1Val??'—'} / ${c.tp2Val??'—'} / ${c.tp3Val??'—'} ${c.tpMode==='Points'?'points':'%'}` : 'Chưa có cấu hình';
+  el('selectedConfigOverview').textContent=c ? `${c.marginUSDT??'—'} USDT · ${c.leverage??'—'}x · ${c.side??'—'}\n${c.entryMode??'—'} · SL ${c.slPercent??'—'}%${c.stepStopEnabled?' · Dời SL theo TP':''}\nTP ${c.tp1Val??'—'} / ${c.tp2Val??'—'} / ${c.tp3Val??'—'} ${c.tpMode==='Points'?'points':'%'}` : 'Chưa có cấu hình';
   el('unifiedPositionCount').textContent=String(model.openPositions??0);
   el('unifiedStatus').textContent=(model.armedCount||0)+' AUTO ON · '+(model.openPositions||0)+' vị thế';
   el('altAutoToggle').checked=!!row.armed;
@@ -2210,14 +2218,14 @@ const unifiedUI=(()=>{
  }
  async function readSelected(){
   if(selected==='BTCUSDT')return;
-  const symbol=selected, row=current();lastRead=Date.now();
+  const symbol=selected, row=current(),readId=++positionReadId;lastRead=Date.now();
   el('altQty').textContent='Đang đọc…';
   try{
    const [pos,quote]=await Promise.all([
     get('/api/unified/position?symbol='+encodeURIComponent(symbol)),
     get('/api/unified/quote?symbol='+encodeURIComponent(symbol))
    ]);
-   if(symbol!==selected)return;
+   if(symbol!==selected||readId!==positionReadId)return;
    analysis=pos;
    const p=pos.position;
    const positionState=pos.status==='open'?'open':pos.status==='flat'?(pos.normalOrderCount||pos.algoCount?'orders':'flat'):'unknown';
@@ -2231,13 +2239,17 @@ const unifiedUI=(()=>{
    el('altLeverage').textContent=(row?.account?.leverage||'—')+'x';
    el('altLastPrice').textContent=fmt(quote.price,8);
    el('altPriceStatus').textContent=symbol+' · cập nhật '+vn(quote.at);
-   const verified=(pos.levels||[]).filter(o=>o.confirmed&&o.origin!=='CHƯA_XÁC_MINH');
+   const liveLevels=pos.levels||[];
+   const singleStop=pos.slProtected===true&&liveLevels.filter(o=>o.active&&o.role==='SL').length===1;
+   const verified=liveLevels.filter(o=>o.active&&o.confirmed&&o.id!=null&&['BOT_ĐANG_QUẢN_LÝ','KHỚP_CHECKPOINT'].includes(o.origin)&&
+    (o.role!=='SL'||singleStop));
    el('altProtection').textContent=pos.ownershipVerified?
     verified.length+' Algo xác minh':p?'CHƯA XÁC MINH':'—';
    const levels=el('altOrderLevels');levels.replaceChildren();
    for(const o of verified){
     const e=document.createElement('span');
-    e.textContent=(o.clientId?.match(/-(SL|TP[123])$/)?.[1]||o.role)+
+    const label=o.role==='SL'&&[1,2].includes(o.step)?'SL sau TP'+o.step:(o.clientId?.match(/-(SL|TP[123])$/)?.[1]||o.role);
+    e.textContent=label+
      ' '+fmt(o.price,8)+' · '+(o.active?'LIVE':'KHÔNG HOẠT ĐỘNG');
     levels.append(e);
    }
@@ -2247,7 +2259,7 @@ const unifiedUI=(()=>{
    for(const [role,id] of Object.entries(actions))
     el(id).disabled=!pos.manual?.allowed||!pos.manual?.[role];
    msg((pos.warnings||[]).slice(0,2).join(' · '));
-  }catch(e){if(symbol!==selected)return;el('altPositionSection').dataset.positionState='unknown';el('altCurrentStatus').textContent='Chưa xác minh được vị thế Binance';msg('Không xác minh được vị thế '+symbol+': '+e.message);
+  }catch(e){if(symbol!==selected||readId!==positionReadId)return;el('altPositionSection').dataset.positionState='unknown';el('altOrderLevels').replaceChildren();el('altCurrentStatus').textContent='Chưa xác minh được vị thế Binance';msg('Không xác minh được vị thế '+symbol+': '+e.message);
    for(const id of ['altManualTP1','altManualTP2','altManualTP3','altManualClose'])el(id).disabled=true;}
  }
  function fillCoinConfig(cfg){
@@ -2257,6 +2269,7 @@ const unifiedUI=(()=>{
    coinQty1:'tp1Qty',coinQty2:'tp2Qty',coinReverse:'reverseOnSignal',
    coinLimitBasis:'limitBasis',coinLimitOffset:'limitOffsetPct',coinLimitWait:'limitWaitSeconds'};
   for(const [id,key] of Object.entries(map))el(id).value=String(cfg[key]);
+  el('coinStepStopEnabled').checked=cfg.stepStopEnabled===true;
  }
  function readCoinConfig(){
   return {marginUSDT:Number(el('coinMargin').value),
@@ -2265,7 +2278,7 @@ const unifiedUI=(()=>{
    tpMode:el('coinTpMode').value,tp1Val:Number(el('coinTp1').value),
    tp2Val:Number(el('coinTp2').value),tp3Val:Number(el('coinTp3').value),
    tp1Qty:Number(el('coinQty1').value),tp2Qty:Number(el('coinQty2').value),
-   reverseOnSignal:el('coinReverse').value==='true',
+   reverseOnSignal:el('coinReverse').value==='true',stepStopEnabled:el('coinStepStopEnabled').checked,
    limitBasis:el('coinLimitBasis').value,
    limitOffsetPct:Number(el('coinLimitOffset').value),
    limitWaitSeconds:Number(el('coinLimitWait').value)};

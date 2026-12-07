@@ -7,7 +7,7 @@ import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {readLiveReport} from './binance-live-stats.mjs';
-import {buildOCCChartComparison,readVerifiedChartHistory} from './futures-chart-compare.mjs';
+import {buildOCCChartComparison,projectVerifiedChartPosition,readVerifiedChartHistory} from './futures-chart-compare.mjs';
 import {BrowserFutures} from './futures-browser-service.mjs';
 import {SquarePublisher} from './square-publisher.mjs';
 import {OccSquareScanner} from './occ-square-scanner.mjs';
@@ -142,21 +142,9 @@ async function readChartComparison(days=7,symbol='BTCUSDT'){
  if(session.api&&!session.busy){
   try{
    const current=await session.positionAnalysis();
-   if(current.status==='open'){
-    const owned=current.ownershipVerified===true;
-    livePosition={verified:owned,fetchedAt:current.fetchedAt,
-     side:current.position?.side||null,
-     quantityBTC:current.position?.quantityBTC||null,
-     entryPrice:owned?current.position?.entryPrice:null,
-     levels:owned?(current.levels||[]).filter(x=>x.confirmed===true&&
-      ['BOT_ĐANG_QUẢN_LÝ','KHỚP_CHECKPOINT'].includes(x.origin)&&
-      Number.isFinite(Number(x.price))&&Number(x.price)>0).map(x=>({
-       role:/-(SL|TP[123])$/.exec(String(x.clientId||''))?.[1]||x.role,
-       price:x.price,quantityBTC:x.quantityBTC,
-       algoId:x.id,status:x.status,origin:x.origin})):[]
-    };
-    if(!owned)liveReadbackError='Vị thế Binance chưa đối chiếu đủ OCC Algo ID; không vẽ SL/TP chưa xác minh.';
-   }
+   livePosition=projectVerifiedChartPosition(current);
+   if(livePosition&&!livePosition.verified)
+    liveReadbackError='Vị thế Binance chưa đối chiếu đủ OCC Algo ID; không vẽ SL/TP chưa xác minh.';
   }catch(e){liveReadbackError='Không đọc được SL/TP hiện tại: '+e.message;}
  }
  return {...model,livePosition,liveReadbackError};

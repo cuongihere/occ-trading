@@ -16,6 +16,8 @@ const sideToBinance=side=>side==='LONG'?'BUY':'SELL';
 
 export function installProtectionRepair(BrowserFutures){
  BrowserFutures.prototype.inspectProtectionRepair=async function({internalLock=false}={}){
+  this.assertNoPendingStepStop();
+  if(this.stepMonitorRecovery)throw Error(this.symbol+' · Đang đối soát SL; chưa thể đặt lại SL/TP');
   if(!this.api||this.environment!=='production')throw Error('Kết nối Binance Futures thật trước khi khôi phục SL/TP');
   if(this.connecting||(this.busy&&!internalLock))throw Error('OCC đang kết nối/xử lý giao dịch; không thể kiểm tra khôi phục');
   // A legacy HALTED checkpoint can retain pendingLimit after the LIMIT was

@@ -168,7 +168,7 @@ export class UnifiedPortfolio{
   if(this.rows.length>=MAX_ADDITIONAL_SYMBOLS)throw Error('Tối đa '+MAX_ADDITIONAL_SYMBOLS+' coin bổ sung để kiểm soát Binance rate limit');
   await this.verifyContract(symbol);
   const peer=this.createPeer(symbol);
-  peer.saveConfig({...this.btc.config}); // Clone strategy settings, not trade/account state.
+  peer.saveConfig({...this.btc.config,stepStopEnabled:false}); // A new symbol requires its own stepped-stop opt-in.
   this.rows.push({symbol,selected:false});this.persist();
   if(this.feedsStarted)this.startFeed(symbol);
   this.log(symbol,'ADDED','Đã thêm coin; AUTO mặc định OFF');
@@ -209,7 +209,7 @@ export class UnifiedPortfolio{
   const s=this.get(symbol);
   if(!s||symbol==='BTCUSDT')throw Error('Sử dụng cài đặt BTC gốc cho BTCUSDT');
   const allowed=['side','marginUSDT','leverage','slPercent','tpMode','tp1Val',
-   'tp2Val','tp3Val','tp1Qty','tp2Qty','reverseOnSignal','entryMode','limitBasis',
+   'tp2Val','tp3Val','tp1Qty','tp2Qty','reverseOnSignal','stepStopEnabled','entryMode','limitBasis',
    'limitOffsetPct','limitWaitSeconds'];
   if(!config||typeof config!=='object'||Object.keys(config).some(k=>!allowed.includes(k)))
    throw Error('Cấu hình coin có trường không hợp lệ');

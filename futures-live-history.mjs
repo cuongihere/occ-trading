@@ -2,7 +2,7 @@
 // Every trade is identified through a Binance orderId and verified OCCBTC client prefix.
 import {syncKnownOrderFills} from './binance-live-stats.mjs';
 const ROOT=/^OCC(?:BTC|M)-[0-9a-f]{14}$/;
-const ALGO=/^(OCC(?:BTC|M)-[0-9a-f]{14})-(SL|TP[123])$/;
+const ALGO=/^(OCC(?:BTC|M)-[0-9a-f]{14})-(SL[12]?|TP[123])$/;
 const numericOrder=v=>/^[1-9][0-9]{0,23}$/.test(String(v??''))?String(v):null;
 const sideFor=side=>side==='LONG'?'BUY':side==='SHORT'?'SELL':null;
 // Binance allOrders/allAlgoOrders default to RECENT 7 DAYS even with limit 1000.
@@ -94,8 +94,11 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
   const actual=numericOrder(a?.actualOrderId);
   if(!match||!actual||a.symbol!==symbol||a.positionSide!=='BOTH'||
     !['BUY','SELL'].includes(a.side))continue;
-  const [client,group,role]=match;
-   const canonicalGroup=checkpoint?.entry?.algoPrefix===group?
+  const [client,group,suffix]=match;
+  const stepped=suffix==='SL1'||suffix==='SL2';
+  if(stepped&&(a.orderType!=='STOP_MARKET'||!(a.reduceOnly===true||a.reduceOnly==='true')))continue;
+  const role=stepped?'SL':suffix;
+  const canonicalGroup=checkpoint?.entry?.algoPrefix===group?
     checkpoint.entry.clientPrefix:group;
   // Verify an actual executed child order exists before attributing P&L.
   try{

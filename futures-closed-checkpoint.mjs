@@ -2,6 +2,7 @@
 // the last local intent were written at different stages of the same trade.
 import {reversalProtection} from './futures-reversal-recovery.mjs';
 import {verifyEmptySymbol} from './futures-flat-proof.mjs';
+import {matchesManagedStop} from './futures-managed-stop.mjs';
 
 const entryPhases=new Set(['ENTRY_ACK','LIMIT_FILLED','PROTECTION_REPAIR_START','PROTECTED']);
 const manualPhases=new Set(['MANUAL_MARKET_SENDING','MANUAL_ALGO_CLEARING','MANUAL_TP_CANCEL_SENDING']);
@@ -76,7 +77,7 @@ async function verifyExitIntent(api,symbol,entry,expected,closeSide,intent,reaso
   const algo=await api.get('/fapi/v1/algoOrder',{symbol,algoId:leg.id});
   if(algo?.symbol!==symbol||!sameId(algo.algoId,leg.id)||algo.clientAlgoId!==leg.clientId||
      algo.positionSide!=='BOTH'||algo.side!==closeSide||!terminalAlgos.has(algo.algoStatus)||
-     (leg.role==='SL'?algo.orderType!=='STOP_MARKET'||!yes(algo.closePosition):
+     (leg.role==='SL'?!matchesManagedStop(algo,leg):
       algo.orderType!=='TAKE_PROFIT_MARKET'||!yes(algo.reduceOnly)))
    throw reason('Binance chưa xác nhận SL/TP cũ đã kết thúc');
  }

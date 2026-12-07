@@ -1,0 +1,28 @@
+const yes = value => value === true || value === 'true';
+const no = value => value === false || value === 'false';
+
+export function isSteppedStop(stop) {
+ return stop?.role === 'SL' && (stop.step === 1 || stop.step === 2);
+}
+
+export function recordedProtectionLeg(entry, leg) {
+ if (!entry || !leg?.id || !['SL', 'TP1', 'TP2', 'TP3'].includes(leg.role)) return false;
+ const prefix = entry.algoPrefix || entry.clientPrefix;
+ if (!prefix) return false;
+ if (leg.step == null) return leg.clientId === `${prefix}-${leg.role}`;
+ return isSteppedStop(leg) && !!entry.clientPrefix && leg.clientId === `${entry.clientPrefix}-SL${leg.step}` &&
+  leg.reduceOnly === true && Number.isFinite(leg.qty) && leg.qty > 0 &&
+  Number.isFinite(leg.triggerPrice) && leg.triggerPrice > 0;
+}
+
+// The original STOP closes the entire position. A moved STOP has a fixed
+// reduce-only quantity, which may exceed the remainder after another TP.
+export function matchesManagedStop(order, stop, remaining = 0) {
+ if (!stop?.id || stop.role !== 'SL' || !order || String(order.algoId) !== String(stop.id) ||
+     order.clientAlgoId !== stop.clientId || (order.orderType || order.type) !== 'STOP_MARKET') return false;
+ if (stop.step == null) return yes(order.closePosition);
+ return isSteppedStop(stop) && stop.reduceOnly === true && yes(order.reduceOnly) && no(order.closePosition) &&
+  Number(order.triggerPrice) === stop.triggerPrice && Number(order.quantity) === stop.qty &&
+  Number.isFinite(stop.qty) && stop.qty > 0 && Number.isFinite(remaining) &&
+  remaining >= 0 && stop.qty + 1e-10 >= remaining;
+}

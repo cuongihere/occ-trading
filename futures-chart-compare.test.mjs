@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LiveStatsLedger} from './binance-live-stats.mjs';
-import {buildOCCChartComparison,readVerifiedChartFills} from './futures-chart-compare.mjs';
+import {buildOCCChartComparison,projectVerifiedChartPosition,readVerifiedChartFills} from './futures-chart-compare.mjs';
 
 const M15=900000,H4=14400000,root='OCCBTC-0123456789abcd';
 const raw=(time,open,high,low,close,period)=>[
@@ -114,14 +114,30 @@ test('Live chart lines require Binance-verified OCC ownership and never send tra
  const section=server.slice(server.indexOf("async function readChartComparison(days=7,symbol='BTCUSDT'){"),
   server.indexOf('const server=createServer',server.indexOf("async function readChartComparison(days=7,symbol='BTCUSDT'){")));
  assert.match(section,/session\.positionAnalysis\(\)/);
- assert.match(section,/current\.ownershipVerified===true/);
- assert.match(section,/confirmed===true/);
- assert.match(section,/BOT_ĐANG_QUẢN_LÝ/);
- assert.match(section,/KHỚP_CHECKPOINT/);
+ assert.match(section,/livePosition=projectVerifiedChartPosition\(current\)/);
  assert.doesNotMatch(section,/\.post\(|\.del\(|manualMarketExit|emergencyClose/);
  assert.match(page,/SL BINANCE/);
  assert.match(page,/ENTRY BINANCE/);
  assert.match(page,/state\.livePosition\?\.verified/);
  const inline=page.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(inline);assert.doesNotThrow(()=>new Function(inline));
+});
+test('The live chart projects only an unambiguous exchange-confirmed STOP with its exact trigger and stage',()=>{
+ const sl={role:'SL',id:'456',clientId:'group-SL2',step:2,price:2.3456789,status:'NEW',
+  origin:'KHỚP_CHECKPOINT',active:true,confirmed:true,quantityBTC:10};
+ const tp={...sl,id:'789',role:'TP',clientId:'group-TP3',step:undefined,price:2.5};
+ const current={status:'open',ownershipVerified:true,slProtected:true,position:{entryPrice:2.1},levels:[sl,tp]};
+ const project=(changes={})=>projectVerifiedChartPosition({...current,...changes});
+ const projected=project();
+ assert.equal(projected.entryPrice,2.1);
+ assert.deepEqual(projected.levels.map(x=>[x.role,x.step,x.price]),[['SL',2,2.3456789],['TP3',null,2.5]]);
+ assert.deepEqual(project({levels:[{...sl,clientId:'group-SL',step:undefined}]}).levels.map(x=>x.step),[null]);
+ for(const changes of [{confirmed:false},{active:false},{id:null},{origin:'CHƯA_XÁC_MINH'},{price:0}]){
+  assert.deepEqual(project({levels:[{...sl,...changes},tp]}).levels.map(x=>x.role),['TP3']);
+ }
+ assert.deepEqual(project({levels:[sl,{...sl,id:'123',clientId:'group-SL'},tp]}).levels.map(x=>x.role),['TP3']);
+ assert.deepEqual(project({slProtected:false}).levels.map(x=>x.role),['TP3']);
+ assert.deepEqual(project({ownershipVerified:false}).levels,[]);
+ assert.equal(project({ownershipVerified:false}).entryPrice,null);
+ assert.equal(project({status:'flat'}),null);
 });

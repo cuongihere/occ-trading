@@ -1,5 +1,11 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Dời SL theo TP
+
+Trong **Settings** của mã cần dùng, bật **Dời SL theo TP** rồi lưu trước khi bật AUTO. Tùy chọn mặc định tắt. Khi TP1 khớp đủ, bot dời SL của phần vị thế còn lại về giá vào thực tế, làm tròn theo bước giá của mã. Khi TP2 cũng khớp đủ, bot dời SL về giá kích hoạt TP1 ban đầu. LONG và SHORT áp dụng cùng quy tắc theo chiều tương ứng.
+
+App kiểm tra trong chu kỳ giám sát vị thế (lịch chạy 15 giây) và tra lệnh thực thi trên Binance. Nếu TP1 và TP2 cùng khớp đủ giữa hai lượt, bot có thể đi thẳng đến mức TP1. Bot đặt SL thay thế trên sàn, xác minh lệnh đang hoạt động rồi mới hủy đúng SL cũ và kiểm tra kết quả. Khi sàn từ chối SL mới, xem lý do trong nhật ký bot và mức SL đang hoạt động. Sau khi vị thế đóng, bot xác nhận khối lượng bằng 0 và dọn các lệnh bảo vệ thuộc giao dịch OCC đó trước khi xét tín hiệu mới. Giữ thư mục `data/` khi cập nhật để app đối soát đúng các mã lệnh cũ.
+
 ## NEAR hiện AUTO OFF sau khi đã hủy lệnh XAU
 
 Nếu app báo XAUUSDT đang chặn NEARUSDT, chọn **XAUUSDT** rồi bấm **Đối soát XAUUSDT**. Cả hai nút Đối soát đều ghi tên mã được kiểm tra. Thông báo “BTCUSDT FLAT” chỉ xác nhận trạng thái BTC.

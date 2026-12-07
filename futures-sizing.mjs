@@ -1,11 +1,12 @@
 // BTCUSDT live sizing and exchange-price quantization, independent of API.
 const finite=(v,name)=>{const n=Number(v);if(!Number.isFinite(n))throw Error('Invalid '+name);return n;};
 export const defaultLiveConfig=Object.freeze({side:'BOTH',marginUSDT:20,leverage:5,
- slPercent:1,tpMode:'Percent',tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false,
+ slPercent:1,tpMode:'Percent',tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false,stepStopEnabled:false,
  entryMode:'MARKET',limitBasis:'OCC_CROSS',limitOffsetPct:0.05,limitWaitSeconds:90});
 export function validateLiveConfig(value){
  const c={...defaultLiveConfig,...value};
  if(typeof c.reverseOnSignal!=='boolean')throw Error('Invalid OCC reversal toggle');
+ if(typeof c.stepStopEnabled!=='boolean')throw Error('Dời SL theo TP phải là ON hoặc OFF');
  if(!['BOTH','LONG','SHORT'].includes(c.side)||!['Percent','Points'].includes(c.tpMode)||
  !['MARKET','LIMIT_PULLBACK'].includes(c.entryMode)||!['OCC_CROSS','M15_CLOSE','OCC_TRIGGER'].includes(c.limitBasis))
  throw Error('Invalid side/TP/entry mode');
@@ -15,6 +16,8 @@ export function validateLiveConfig(value){
  c.tp1Qty<=0||c.tp2Qty<=0||c.tp1Qty+c.tp2Qty>=100||
  c.limitOffsetPct<0.01||c.limitOffsetPct>1||!Number.isInteger(c.limitWaitSeconds)||
  c.limitWaitSeconds<30||c.limitWaitSeconds>180)throw Error('Outside allowed BTC Futures settings');
+ if(c.stepStopEnabled&&!(c.tp1Val<c.tp2Val&&c.tp2Val<c.tp3Val))
+  throw Error('Dời SL theo TP yêu cầu khoảng giá tăng dần TP1 < TP2 < TP3.');
  return c;
 }
 const digits=step=>{const s=String(step);if(s.includes('e-'))return Math.min(12,Number(s.split('e-')[1]));return (s.split('.')[1]||'').length;};

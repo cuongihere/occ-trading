@@ -1,5 +1,6 @@
 // Read-only USDT Perpetual Futures position/risk analysis. Inputs are exchange readbacks,
 // never current bot settings. No order is submitted, changed, cancelled or inferred.
+import {isSteppedStop,matchesManagedStop,recordedProtectionLeg} from './futures-managed-stop.mjs';
 const finite=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v):null;
 const positive=v=>{const n=finite(v);return n!==null&&n>0?n:null;};
 const isTrue=v=>v===true||v==='true';
@@ -22,7 +23,7 @@ export function analyzeFuturesPosition({riskRows,algoOrders,openOrders,checkpoin
  // An algoId alone does not prove ownership: verify the exchange clientAlgoId
  // against the exact SL/TP record previously acknowledged and checkpointed.
  for(const x of [checkpoint?.stop,...(checkpoint?.tps||[])])
-  if(x?.id!=null&&x?.clientId)known.set(String(x.id),String(x.clientId));
+  if(x?.id!=null&&x?.clientId)known.set(String(x.id),x);
  const orders=algoOrders.filter(o=>o?.symbol===symbol).map(o=>{
   const kind=String(o.orderType||o.type||'UNKNOWN').toUpperCase();
   const price=positive(o.triggerPrice),quantity=positive(o.quantity);
@@ -31,15 +32,19 @@ export function analyzeFuturesPosition({riskRows,algoOrders,openOrders,checkpoin
   const rightSide=side&&o.side===reverseSide;
   const active=activeStatus.has(status);
   const role=kind==='STOP_MARKET'?'SL':kind==='TAKE_PROFIT_MARKET'?'TP':'OTHER';
-  const validStop=role==='SL'&&active&&rightSide&&isTrue(o.closePosition)&&!!price;
+  const id=o.algoId!=null?String(o.algoId):null;
+  const saved=known.get(id),owned=saved?.clientId===o.clientAlgoId&&!!saved;
+  const moved=owned&&isSteppedStop(saved)&&recordedProtectionLeg(checkpoint.entry,saved)&&
+   matchesManagedStop(o,saved,qty)&&o.positionSide==='BOTH';
+  const validStop=role==='SL'&&active&&rightSide&&!!price&&(moved||isTrue(o.closePosition));
   const validTp=role==='TP'&&active&&rightSide&&!!price&&
    (isTrue(o.reduceOnly)&&!!quantity||isTrue(o.closePosition));
   const effectiveQty=validTp?(isTrue(o.closePosition)?qty:quantity):quantity;
-  const id=o.algoId!=null?String(o.algoId):null;
   return {id,clientId:String(o.clientAlgoId||''),role,status,active,side:String(o.side||''),
+   ...(moved&&validStop?{step:saved.step}:{}),
    price,quantity:effectiveQty,closeAll:isTrue(o.closePosition),
    reduceOnly:isTrue(o.reduceOnly),workingType:String(o.workingType||''),
-   origin:id&&known.get(id)===String(o.clientAlgoId||'')?
+   origin:owned?
     (managed?'BOT_ĐANG_QUẢN_LÝ':'KHỚP_CHECKPOINT'):'CHƯA_XÁC_MINH',
    validStop:!!validStop,validTp:!!validTp};
  });
@@ -66,11 +71,12 @@ export function analyzeFuturesPosition({riskRows,algoOrders,openOrders,checkpoin
  if(stops.length!==1)warnings.push(stops.length===0?
   'Không xác minh được lệnh SL close-all đang hoạt động cho vị thế này. Kiểm tra Binance ngay.':
   'Có nhiều lệnh SL hợp lệ: không thể xác định một mức SL duy nhất.');
- const stop=stops.length===1?stops[0]:null;
+ const ambiguousStop=orders.filter(o=>o.active&&o.role==='SL').length>1;
+ const stop=stops.length===1&&!ambiguousStop?stops[0]:null;
  snapshot.slProtected=!!stop;
  const usedLevels=[];
  for(const o of orders){
-  let role=o.role,valid=o.validStop||o.validTp;
+  let role=o.role,valid=o.validStop&&!ambiguousStop||o.validTp;
   const level={...o,label:role,quantityBTC:o.validStop?qty:o.quantity,
    sharePercent:o.validStop?100:o.quantity!=null?round(o.quantity/qty*100):null,
    priceMovePercent:o.price!=null?round(direction*(o.price-entry)/entry*100):null,

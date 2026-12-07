@@ -17,11 +17,13 @@ import {syncOCCLiveHistory} from './futures-live-history.mjs';
 import {installLimitEntry,readVerifiedLimit} from './futures-limit-entry.mjs';
 import {installProtectionRepair} from './futures-protection-repair.mjs';
 import {symbolExecutionFilters} from './futures-symbol-filters.mjs';
-import {readReversalIntent,isReversalIntent,reversalProtection,verifyReversalAlgos,
+import {readReversalIntent,isReversalIntent,reversalProtection,verifyReversalAlgos,verifyTerminalProtectionLeg,
  finishReversalClose} from './futures-reversal-recovery.mjs';
 
 import {isEntryPrefix,verifyAlreadyClosedProtection} from './futures-closed-checkpoint.mjs';
 import {verifyEmptySymbol} from './futures-flat-proof.mjs';
+import {advanceStepStop} from './futures-step-stop.mjs';
+import {matchesManagedStop,recordedProtectionLeg,isSteppedStop} from './futures-managed-stop.mjs';
 
 const DEFAULT={side:'BOTH',marginUSDT:20,leverage:5,slPercent:1,tpMode:'Percent',
  tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false};
@@ -36,6 +38,7 @@ export class BrowserFutures{
   this.dir=resolve(dataDir);this.path=resolve(this.dir,filename('futures-browser-settings.json','futures-'+symbol+'-settings.json'));
   this.intentPath=resolve(this.dir,filename('futures-live-intent.json','futures-'+symbol+'-intent.json'));
   this.protectionPath=resolve(this.dir,filename('futures-live-protection.json','futures-'+symbol+'-protection.json'));
+  this.stepStopPath=resolve(this.dir,'futures-'+symbol+'-step-stop.json');
   this.reversalPath=resolve(this.dir,filename('futures-last-reversal.json','futures-'+symbol+'-last-reversal.json'));
   this.ledgerPath=resolve(this.dir,filename('binance-live-stats.sqlite','binance-'+symbol+'-live-stats.sqlite'));
   this.config=validateLiveConfig(existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):DEFAULT);
@@ -47,6 +50,7 @@ export class BrowserFutures{
   this.api=null;this.environment=null;this.account=null;this.filters=null;this.connecting=false;
   this.armed=false;this.armEpoch=0;this.busy=false;this.halted=false;this.error=null;this.events=[];this.activeProtection=null;
   this.recoveryStatus='idle';this.lastRecoveryCheck=null;this.restoreTask=null;
+  this.stepMonitorRecovery=null; // Only a failure observed by this running monitor can auto-resolve.
   this.lastReversal=existsSync(this.reversalPath)?JSON.parse(readFileSync(this.reversalPath,'utf8')):null;
   this.reverseSettleWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   this.pendingLimit=null;this.observeExistingOnly=false;
@@ -59,9 +63,19 @@ export class BrowserFutures{
   this.limitCancelUncertain=unresolved?.phase==='LIMIT_CANCEL_SENDING';
   const prior=existsSync(this.protectionPath)?new ProtectionCheckpoint(this.protectionPath).load():null;
   this.previousProtection=prior&&prior.phase!=='IDLE'?prior:null; // ID reference only, never resume order management.
-  if((unresolved&&unresolved.phase!=='CLEARED')||(prior&&prior.phase!=='IDLE')){
+  if((unresolved&&unresolved.phase!=='CLEARED')||(prior&&prior.phase!=='IDLE')||this.hasPendingStepStop()){
    this.halted=true;this.error='Có lệnh Futures thật chưa đối soát sau lần chạy trước. Kiểm tra Binance Futures thật trước khi tạo lệnh mới.';
   }
+ }
+ hasPendingStepStop(){return existsSync(this.stepStopPath);}
+ assertNoPendingStepStop(){
+  if(this.hasPendingStepStop())throw Error(this.symbol+' · Lần đổi SL chưa xác minh xong. Tắt AUTO và chọn Đối soát.');
+ }
+ rememberStepMonitorFailure(message,remaining=6){
+  const entry=this.activeProtection?.entry;
+  this.stepMonitorRecovery=entry&&remaining>0?{
+   api:this.api,entryId:String(entry.orderId),clientId:entry.clientPrefix,message,remaining
+  }:null;
  }
  log(type,message,details={}){
   const clean=value=>{
@@ -167,7 +181,7 @@ export class BrowserFutures{
  }
  sizingPreview(input,price){
   if(!this.api||!this.filters)return {status:'unavailable',message:'Kết nối Binance API để xác nhận bước khối lượng BTCUSDT.'};
-  return previewLiveSizing(input,this.filters,price,this.account?.availableUSDT);
+  return previewLiveSizing({stepStopEnabled:this.config.stepStopEnabled,...input},this.filters,price,this.account?.availableUSDT);
  }
  setReverseOnSignal(enabled){
   if(typeof enabled!=='boolean')throw Error('Công tắc đảo chiều phải là ON hoặc OFF');
@@ -182,7 +196,7 @@ export class BrowserFutures{
  }
  saveConfig(input){
   if(this.armed||this.busy||this.activeProtection||this.previousProtection||this.pendingLimit)throw Error('Tắt Auto và xử lý hết LIMIT/vị thế Futures trước khi sửa cấu hình');
-  this.config=validateLiveConfig(input);
+  this.config=validateLiveConfig({stepStopEnabled:this.config.stepStopEnabled,...input});
   mkdirSync(this.dir,{recursive:true});
   const temp=this.path+'.tmp';writeFileSync(temp,JSON.stringify(this.config,null,2),{mode:0o600});renameSync(temp,this.path);
   return this.config;
@@ -227,7 +241,7 @@ export class BrowserFutures{
   const protectedOrder=this.activeProtection||this.previousProtection;
   const intent=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
   const manual=manualExitControls(analysis,protectedOrder,{
-   halted:this.halted,intentPhase:intent?.phase,busy:this.busy});
+   halted:this.halted,intentPhase:intent?.phase,busy:this.busy||this.hasPendingStepStop()||!!this.stepMonitorRecovery});
   return {...analysis,compact,manual,halted:this.halted,armed:this.armed};
  }
  async inspect(){
@@ -386,6 +400,7 @@ export class BrowserFutures{
  // Only a previously verified OCC PROTECTED trade may have its orphaned
  // conditional orders removed. Any foreign order remains untouched and HALTED.
  async reconcileVerifiedClosedPosition({internalLock=false}={}){
+  this.assertNoPendingStepStop();
   const saved=new ProtectionCheckpoint(this.protectionPath).load();
   const managed=this.activeProtection||this.previousProtection||saved,entry=saved?.entry;
   if(!this.api||this.environment!=='production'||this.armed||(this.busy&&!internalLock)||
@@ -420,8 +435,7 @@ export class BrowserFutures{
    }
    const expected=new Map();
    for(const x of [saved.stop,...saved.tps]){
-    if(!x?.id||!x.clientId||!['SL','TP1','TP2','TP3'].includes(x.role)||
-       x.clientId!==(entry.algoPrefix||entry.clientPrefix)+'-'+x.role||
+    if(!recordedProtectionLeg(entry,x)||
        expected.has(String(x.id)))
      throw Error('ID Algo không khớp checkpoint OCC; không hủy');
     expected.set(String(x.id),x);
@@ -437,18 +451,21 @@ export class BrowserFutures{
     if(!old||algo.symbol!==this.symbol||algo.clientAlgoId!==old.clientId||
       algo.side!==closeSide||algo.positionSide!=='BOTH'||
       !active.has(String(algo.algoStatus))||
-      (isStop?(algo.orderType!=='STOP_MARKET'||algo.closePosition!==true):
+      (isStop?!matchesManagedStop(algo,old):
        (algo.orderType!=='TAKE_PROFIT_MARKET'||algo.reduceOnly!==true)))
      throw Error('Có SL/TP ngoài OCC hoặc trạng thái không rõ; không tự hủy');
     toCancel.push({...algo});
    }
+   const stepped=this.config.stepStopEnabled||isSteppedStop(saved.stop)||intent.stepCleanup===true;
+   const settled=knownCancel&&intent.stepCleanup===true?
+    await this.resolveStepCleanupCancel(reversalProtection(this,managed),intent,algos,{allowRetry:internalLock}):null;
    for(const algo of toCancel){
+    if(String(algo.algoId)===settled)continue;
     // Re-verify FLAT before every delete, because Binance is the authority.
     const a=await this.inspect();
     if(a.positionBTC!==0||a.positionSourcesAgree!==true||a.dualSidePosition!==false||a.openOrders!==0)
      throw Error('Vị thế mới xuất hiện trong lúc đối soát; dừng hủy SL/TP');
-    this.saveIntent({phase:'STALE_ALGO_CANCEL_SENDING',
-     oldClientId:entry.clientPrefix,removingAlgoId:String(algo.algoId),at:Date.now()});
+    this.recordCleanupCancel(entry,algo.algoId,stepped);
     await this.api.del('/fapi/v1/algoOrder',{symbol:this.symbol,algoId:algo.algoId});
     this.log('STALE_ALGO_CANCELLED','Đã yêu cầu hủy SL/TP cũ #'+algo.algoId+' khi '+this.symbol+' FLAT.');
    }
@@ -467,10 +484,12 @@ export class BrowserFutures{
    phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false
   });
   this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;this.halted=false;
+  this.stepMonitorRecovery=null;
   this.error=null;this.recoveryStatus='recovered';this.lastRecoveryCheck=Date.now();
-  this.log('STALE_ALGO_CLEARED','Binance xác nhận '+this.symbol+' FLAT, không còn lệnh. Đã hủy '+cancelled+' SL/TP trong lần đối soát này. AUTO vẫn OFF.');
+  this.log('STALE_ALGO_CLEARED','Binance xác nhận '+this.symbol+' FLAT, không còn lệnh. Đã hủy '+cancelled+' SL/TP trong lần đối soát này. AUTO '+(this.armed?'ON.':'vẫn OFF.'));
  }
  async reconcileClosedAfterReconnect(){
+  if(this.hasPendingStepStop())return false; // Explicit recovery of an outstanding exchange mutation.
   if(this.pendingLimit)return false; // Explicit Binance reconciliation required.
   if(!this.api||this.armed||!this.halted||this.activeProtection)return false;
   this.recoveryStatus='checking';this.lastRecoveryCheck=Date.now();
@@ -488,6 +507,7 @@ export class BrowserFutures{
  // Explicit recovery may cancel exactly verified, orphaned OCC protection.
  // It never replays an entry/close, bypasses an open position or enables AUTO.
  async reconcileInterruptedReversal({internalLock=false}={}){
+  this.assertNoPendingStepStop();
   if(!this.api||this.environment!=='production'||this.armed||this.pendingLimit||
      (this.busy&&!internalLock))throw Error('Tắt AUTO và đối soát LIMIT trước khi khôi phục đảo chiều '+this.symbol);
   if(!internalLock)this.busy=true;
@@ -511,8 +531,23 @@ export class BrowserFutures{
   if(this.armed)throw Error('Nhấn OFF trước khi đối soát vị thế '+this.symbol);
   if(!this.api||!this.account)throw Error(this.error||'Không kết nối được Binance API; nhập lại API Key hoặc thử lại');
   this.busy=true;
+  this.stepMonitorRecovery=null;
   this.recoveryStatus='checking';this.lastRecoveryCheck=Date.now();
   try{
+   if(this.hasPendingStepStop()){
+    if(this.pendingLimit||isReversalIntent(readReversalIntent(this)))throw Error(this.symbol+' · Xung đột giữa SL và lệnh đang đối soát');
+    await advanceStepStop(this,{recoverOnly:true,retryConfirmedCancel:true});
+    this.assertNoPendingStepStop();
+    // An open position with its recovered STOP must still go through the
+    // normal explicit arm/resume checks. Only a flat position needs cleanup.
+    const current=await this.inspect();
+    if(current.positionSourcesAgree&&current.positionBTC!==0){
+     await this.verifyManagedPositionForResume();
+     this.halted=false;this.error=null;this.recoveryStatus='recovered';
+     this.log('STEP_STOP_RECONCILED',this.symbol+' · Đã xác minh SL hiện tại. AUTO vẫn OFF.');
+     return this.snapshot();
+    }
+   }
    if(this.pendingLimit){
     await this.monitorPendingLimit({cancelNow:true,allowClosedPosition:true});
     if(!this.activeProtection)await this.reconcileFlat({internalLock:true});
@@ -599,6 +634,7 @@ export class BrowserFutures{
  // A saved OCC protection checkpoint permits read-only, operator-approved
  // adoption of the position; it never authorizes recreating a missing STOP.
  canResumeManagedPosition(){
+  if(this.hasPendingStepStop())return false;
   const saved=this.activeProtection||this.previousProtection;
   if(!saved?.entry||!saved?.stop||!Array.isArray(saved.tps)||!saved.tps.length||
      saved.inFlight||saved.halted||this.pendingLimit||
@@ -636,8 +672,7 @@ export class BrowserFutures{
    throw Error('Không xác minh được danh sách SL/TP Binance');
   const expected=new Map();
   for(const o of [saved.stop,...saved.tps]){
-   if(!o?.id||!o.clientId||!['SL','TP1','TP2','TP3'].includes(o.role)||
-      o.clientId!==(entry.algoPrefix||entry.clientPrefix)+'-'+o.role||
+   if(!recordedProtectionLeg(entry,o)||
       expected.has(String(o.id)))throw Error('Checkpoint OCC SL/TP không đủ hoặc bị trùng ID');
    expected.set(String(o.id),o);
   }
@@ -653,8 +688,8 @@ export class BrowserFutures{
       Math.abs(Number(o.triggerPrice)-Number(savedOrder.triggerPrice))>tick)
     throw Error('Lệnh SL/TP Binance không trùng OCC Algo ID, trạng thái, giá hoặc chiều');
    if(savedOrder.role==='SL'){
-    if(o.orderType!=='STOP_MARKET'||o.closePosition!==true||foundStop)
-     throw Error('Không xác minh được STOP close-all của OCC');
+    if(!matchesManagedStop(o,savedOrder,qty)||foundStop)
+     throw Error('Không xác minh được STOP bảo vệ đủ vị thế OCC');
     foundStop=true;
    }else{
     if(o.orderType!=='TAKE_PROFIT_MARKET'||o.reduceOnly!==true||
@@ -668,6 +703,7 @@ export class BrowserFutures{
   return saved;
  }
  async arm(acceptance,marketPrice){
+  this.assertNoPendingStepStop();
   if(!this.api)throw Error('Kết nối API trên trang Binance trước');
   if(this.environment!=='production')throw Error('Chỉ sử dụng Binance Futures thật');
   if(acceptance!=='CHAP NHAN BTC FUTURES')throw Error('Chưa xác nhận giao dịch tiền thật');
@@ -714,6 +750,7 @@ export class BrowserFutures{
  // On failed exchange-side STOP, reduce-only MARKET can close this symbol's verified unprotected position.
  // Never retry an ambiguous order and never submit opposite-opening quantity.
  async emergencyCloseIfUnprotected(){
+  this.assertNoPendingStepStop();
   if(!this.api||this.environment!=='production')return;
   if(this.emergencyCloseTask)return this.emergencyCloseTask;
   const task=(async()=>{
@@ -781,7 +818,10 @@ export class BrowserFutures{
    const stop=orders.find(order=>stopIds.has(order.clientAlgoId)&&
     ['NEW','ACCEPTED','PENDING_NEW'].includes(order.algoStatus)&&
     (order.orderType||order.type)==='STOP_MARKET'&&order.positionSide==='BOTH'&&
-    order.side===(amt>0?'SELL':'BUY')&&(order.closePosition===true||order.closePosition==='true')&&
+    order.side===(amt>0?'SELL':'BUY')&&
+    ((managed?.stop&&order.clientAlgoId===managed.stop.clientId&&isSteppedStop(managed.stop))?
+     (recordedProtectionLeg(managed.entry,managed.stop)&&matchesManagedStop(order,managed.stop,Math.abs(amt))):
+     (order.closePosition===true||order.closePosition==='true'))&&
     Number.isFinite(Number(order.triggerPrice))&&Number(order.triggerPrice)>0);
    if(stop){
     if(managed?.stop?.clientId===stop.clientAlgoId&&managed.stop.id!=null&&String(managed.stop.id)!==String(stop.algoId))
@@ -817,6 +857,8 @@ export class BrowserFutures{
  // a MARKET close whose Binance outcome is unknown. Position/Algo readbacks
  // must be confirmed against the OCC checkpoint on every transition.
  async manualMarketExit({role,confirmation,expectedEntryOrderId,expectedRemainingBTC}={}){
+  this.assertNoPendingStepStop();
+  if(this.stepMonitorRecovery)throw Error(this.symbol+' · Đang đối soát SL; chưa thể chốt tay');
   if(!['TP1','TP2','TP3','ALL'].includes(role))
    throw Error('Chỉ hỗ trợ TP1, TP2, TP3 hoặc Đóng toàn bộ');
   if(confirmation!=='XAC NHAN '+role+' '+this.symbol)
@@ -832,7 +874,7 @@ export class BrowserFutures{
      (this.halted&&!this.activeProtection&&this.previousProtection?.phase!=='PROTECTED'))
    throw Error('Vị thế chưa được OCC xác minh PROTECTED; cần đối soát Binance trước');
   this.busy=true;
-  let mutationStarted=false;
+  let mutationStarted=false,checkingStep=false;
   try{
    const read=async()=>{
     const account=await this.inspect();
@@ -886,8 +928,9 @@ export class BrowserFutures{
     throw Error('Không xác minh được lệnh đóng MARKET trên Binance');
    const after=await this.inspect();
    const expected=pre.remainingBTC*(pre.side==='LONG'?1:-1);
-   if(Math.abs(after.positionBTC-expected)>1e-9)
-    throw Error('BTCUSDT không khớp khối lượng còn lại sau MARKET; cần đối soát');
+   if(Math.abs(after.positionBTC-expected)>1e-9||
+      ((this.config.stepStopEnabled||isSteppedStop(managed.stop))&&!after.positionSourcesAgree))
+    throw Error(this.symbol+' không khớp khối lượng còn lại sau MARKET; cần đối soát');
    // Registration is durable and idempotent; actual P&L is read from userTrades.
    this.registerRealOrder({orderId:order.orderId,groupId:managed.entry.clientPrefix,
     clientId:closeId,role:role==='ALL'?'CLOSE':role,side});
@@ -898,20 +941,18 @@ export class BrowserFutures{
         o.clientAlgoId!==originalAlgos.get(String(o.algoId))?.clientAlgoId))
      throw Error('Có lệnh mới/không rõ chủ sở hữu sau đóng toàn bộ; không tự hủy');
     for(const o of [...remaining]){
+     if(this.config.stepStopEnabled||isSteppedStop(managed.stop)){
+      const current=await this.inspect();
+      if(!current.positionSourcesAgree||current.positionBTC!==0||current.openOrders)
+       throw Error(this.symbol+' chưa xác minh FLAT trước khi hủy SL/TP');
+     }
      this.saveIntent({phase:'MANUAL_ALGO_CLEARING',oldClientId:managed.entry.clientPrefix,
       role,closeId,removingAlgoId:String(o.algoId),at:Date.now()});
      await this.api.del('/fapi/v1/algoOrder',{symbol:this.symbol,algoId:o.algoId});
     }
-    const clean=await this.inspect();
-    if(clean.positionBTC!==0||clean.openOrders!==0||clean.openAlgos!==0)
-     throw Error('Binance còn lệnh treo sau khi đóng toàn bộ');
-    new ProtectionCheckpoint(this.protectionPath).save({
-     phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false
-    });
-    this.saveIntent({phase:'CLEARED',at:Date.now()});
-    this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;
-    this.halted=false;this.error=null;
-    this.log('MANUAL_EXIT_ALL','Đã đóng BTCUSDT toàn bộ bằng MARKET và dọn sạch SL/TP OCC.');
+    await verifyEmptySymbol(this);
+    this.clearClosedProtection(remaining.length);
+    this.log('MANUAL_EXIT_ALL','Đã đóng toàn bộ '+this.symbol+' bằng MARKET và dọn sạch SL/TP OCC.');
    }else{
     const live=await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol});
     const ids=new Set(originalAlgos.keys());
@@ -920,21 +961,27 @@ export class BrowserFutures{
       live.some(o=>!ids.has(String(o.algoId)))||
       [...ids].some(id=>!live.some(o=>String(o.algoId)===id)))
      throw Error('SL hoặc TP còn lại thay đổi bất ngờ; khóa để kiểm tra');
-    const kept={phase:'PROTECTED',entry:managed.entry,stop:managed.stop,
+    const kept={...managed,phase:'PROTECTED',entry:managed.entry,stop:managed.stop,
      tps:managed.tps.filter(x=>x.role!==role),inFlight:null,halted:false};
+    if(this.config.stepStopEnabled){
+     kept.stepStop={...managed.stepStop,manualFills:{...managed.stepStop?.manualFills,
+      [role]:{leg:pre.leg,orderId:String(verified.orderId),clientId:closeId}}};
+    }
     new ProtectionCheckpoint(this.protectionPath).save(kept);
     this.saveIntent({phase:'PROTECTED',clientId:managed.entry.clientPrefix,
      orderId:String(managed.entry.orderId)});
     if(this.activeProtection)this.activeProtection=kept;
     if(this.previousProtection)this.previousProtection=kept;
+    if(this.config.stepStopEnabled){checkingStep=true;await advanceStepStop(this);}
     this.error=null;
-    this.log('MANUAL_TP','Đã chốt MARKET '+role+' '+pre.closeQty+' BTC; giữ STOP và TP chưa khớp.');
+    this.log('MANUAL_TP','Đã chốt MARKET '+role+' '+pre.closeQty+' '+this.symbol+'; giữ STOP và TP chưa khớp.');
    }
    return {ok:true,role,closedBTC:pre.closeQty,remainingBTC:pre.remainingBTC,
     orderId:String(order.orderId),halted:this.halted,armed:this.armed};
   }catch(e){
    if(mutationStarted){
     this.halted=true;this.error='Chốt MARKET cần đối soát: '+e.message;
+    if(checkingStep)this.rememberStepMonitorFailure(this.error);
     this.log('MANUAL_EXIT_HALTED',this.error+'; không tự thử lại lệnh.');
    }else this.log('MANUAL_EXIT_REJECTED',e.message);
    throw e;
@@ -943,6 +990,7 @@ export class BrowserFutures{
  // Reversal may close ONLY an OCC-owned, exchange-verified position.
  // The existing stop remains active until the reduceOnly close is confirmed FLAT.
  async reverseManagedPosition(signal){
+  this.assertNoPendingStepStop();
   const managed=this.activeProtection;
   if(!managed?.entry||!managed?.stop||!Array.isArray(managed.tps))throw Error('Missing managed position checkpoint');
   const owned=reversalProtection(this,managed);
@@ -964,9 +1012,9 @@ export class BrowserFutures{
   if(active.some(o=>!ids.has(String(o.algoId))||!statuses.has(String(o.algoStatus))))
    throw Error('Unmanaged or unexpected Algo order; reversal blocked');
   const stop=active.find(o=>String(o.algoId)===String(managed.stop.id));
-  if(!stop||stop.orderType!=='STOP_MARKET'||stop.closePosition!==true||
+  if(!matchesManagedStop(stop,managed.stop,qty)||
      stop.side!==(from==='LONG'?'SELL':'BUY'))
-   throw Error('Original close-all STOP is not verified on Binance');
+   throw Error('Original OCC STOP is not verified on Binance');
   if(active.some(o=>o!==stop&&(o.orderType!=='TAKE_PROFIT_MARKET'||
     o.reduceOnly!==true||o.side!==stop.side)))
    throw Error('Original TP orders are not verified reduceOnly');
@@ -1015,6 +1063,7 @@ export class BrowserFutures{
   throw Error('Binance chưa giải phóng ký quỹ sau khi xác nhận FLAT');
  }
  async signal(signal,feedHealthy,quoteProvider=null,dispatchGuard=null){
+  if(this.hasPendingStepStop()){this.log('SIGNAL_SKIPPED','Chờ đối soát lần đổi SL trước khi mở hoặc đảo lệnh');return;}
   const blocked=!this.armed?'AUTO OFF':this.busy?'Bot đang xử lý':this.halted?'Khóa an toàn':this.pendingLimit?'LIMIT đang chờ':this.environment!=='production'?'Chưa kết nối production':!feedHealthy?'Feed chưa đồng bộ':!signal?.side?'Thiếu chiều tín hiệu':null;
   if(blocked){this.log('SIGNAL_SKIPPED',blocked,{side:signal?.side});return;}
   const existing=this.activeProtection;
@@ -1196,61 +1245,167 @@ this.notifySquareProtected(result);
  }
   }finally{this.limitSubmissionStarted=false;this.busy=false;}
  } 
+ recordCleanupCancel(entry,id,stepped){
+  const step=stepped?{stepCleanup:true,symbol:this.symbol,oldEntryId:String(entry.orderId),
+   exchangeSentAt:this.api.exchangeNow()}:{};
+  this.saveIntent({phase:'STALE_ALGO_CANCEL_SENDING',oldClientId:entry.clientPrefix,
+   removingAlgoId:String(id),at:Date.now(),...step});
+ }
+ async resolveStepCleanupCancel(owned,prior,open,{allowRetry}){
+  const {api,symbol}=this,id=String(prior.removingAlgoId),leg=owned.expected.get(id);
+  if(prior.oldClientId!==owned.entry.clientPrefix||!leg||
+     (prior.stepCleanup&&(prior.symbol!==symbol||prior.oldEntryId!==String(owned.entry.orderId))))
+   throw Error('Intent hủy SL/TP không khớp checkpoint hiện tại');
+  const exact=()=>api.get('/fapi/v1/algoOrder',{symbol,algoId:id});
+  let row=await exact(),listed=open.find(o=>String(o.algoId)===id);
+  if(listed){
+   const verifyActive=order=>{
+    verifyReversalAlgos(this,owned,[order]);
+    if(String(order.algoId)!==id||order.workingType!=='CONTRACT_PRICE'||
+       Number(order.triggerPrice)!==Number(leg.triggerPrice)||
+       (leg.role!=='SL'&&Number(order.quantity)!==Number(leg.qty)))
+     throw Error('Thông tin SL/TP cần hủy khác lệnh OCC đã xác minh');
+   };
+   if(!allowRetry||!prior.stepCleanup||prior.retryAt!=null||!Number.isSafeInteger(prior.exchangeSentAt)||
+      prior.exchangeSentAt<=0||api.exchangeNow()-prior.exchangeSentAt<=15000)
+    throw Error('Đợi Binance xác nhận hủy SL/TP '+id);
+   verifyActive(row);
+   for(let i=0;i<2;i++){
+    const a=await this.inspect();
+    const rows=await api.get('/fapi/v1/openAlgoOrders',{symbol});
+    verifyReversalAlgos(this,owned,rows);
+    if(this.api!==api||this.symbol!==symbol||a.symbol!==symbol||a.dualSidePosition!==false||
+       !a.positionSourcesAgree||a.accountPositionBTC!==0||a.positionBTC!==0||a.openOrders||a.openAlgos!==rows.length)
+     throw Error(symbol+' chưa xác nhận FLAT và SL/TP ổn định');
+    verifyActive(rows.find(o=>String(o.algoId)===id));
+   }
+   row=await exact();verifyActive(row);
+   if(this.api!==api||JSON.stringify(readReversalIntent(this))!==JSON.stringify(prior))
+    throw Error('Intent hoặc kết nối đổi trong lúc đối soát');
+   this.saveIntent({...prior,retryAt:api.exchangeNow()});
+   await api.del('/fapi/v1/algoOrder',{symbol,algoId:id});
+   row=await exact();
+  }
+  verifyTerminalProtectionLeg(this,owned,row,id);
+  const after=await api.get('/fapi/v1/openAlgoOrders',{symbol});
+  verifyReversalAlgos(this,owned,after);
+  if(after.some(o=>String(o.algoId)===id))throw Error('SL/TP vừa hủy vẫn đang mở');
+  return id;
+ }
  // Monitor only the position and orders that OCC placed; never cancel unknown orders.
  async monitor(){
-  if(!this.api||this.environment!=='production'||this.busy||this.pendingLimit||!this.activeProtection||this.halted)return;
+  if(!this.api||this.environment!=='production'||this.busy||this.pendingLimit||!this.activeProtection)return;
+  const recovery=this.stepMonitorRecovery,entry=this.activeProtection.entry;
+  if(this.halted&&(!recovery||recovery.api!==this.api||recovery.entryId!==String(entry.orderId)||
+    recovery.clientId!==entry.clientPrefix||recovery.message!==this.error))return;
+  const stepped=this.config.stepStopEnabled||isSteppedStop(this.activeProtection.stop)||this.hasPendingStepStop();
   this.busy=true;
+  let checkingStep=!!recovery;
   try{
+   if(recovery&&this.hasPendingStepStop())await advanceStepStop(this,{recoverOnly:true,retryConfirmedCancel:'auto'});
+   this.assertNoPendingStepStop();
+   checkingStep=stepped;
    const rows=await this.api.get('/fapi/v3/positionRisk',{symbol:this.symbol});
    const p=Array.isArray(rows)?rows.find(x=>x.symbol===this.symbol&&x.positionSide==='BOTH'):null;
    if(!Array.isArray(rows)||(p&&!Number.isFinite(Number(p.positionAmt))))throw Error('Không xác minh được vị thế BTCUSDT');
    const amt=p?Number(p.positionAmt):0;
    const algo=await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol});
    if(!Array.isArray(algo))throw Error('Không xác minh được danh sách SL/TP');
+   checkingStep=false;
    const managed=this.activeProtection;
-   const expected=new Map([managed.stop,...managed.tps].map(x=>[String(x.id),x.clientId]));
-   if(algo.some(o=>o.symbol!==this.symbol||!expected.has(String(o.algoId))||
-      o.clientAlgoId!==expected.get(String(o.algoId))))
-    throw Error('Algo không trùng OCC checkpoint; không tự hủy lệnh');
-   const ids=new Set(expected.keys());
-   const ours=algo.filter(o=>ids.has(String(o.algoId)));
+   const owned=stepped?reversalProtection(this,managed):null;
+   const ours=[...algo];
+   if(owned){
+    verifyReversalAlgos(this,owned,ours,{allowTriggering:true});
+    // A triggered conditional order is leaving the open list. Its child
+    // MARKET and the position may become visible on different ticks.
+    if(ours.some(o=>['TRIGGERING','TRIGGERED'].includes(o.algoStatus))&&
+       (amt===0||(Math.sign(amt)===(managed.entry.side==='LONG'?1:-1)&&
+        ours.some(o=>matchesManagedStop(o,managed.stop,Math.abs(amt))))))return;
+   }
+   else{
+    const expected=new Map([managed.stop,...managed.tps].map(x=>[String(x.id),x.clientId]));
+    if(ours.some(o=>o.symbol!==this.symbol||!expected.has(String(o.algoId))||
+       o.clientAlgoId!==expected.get(String(o.algoId))))
+     throw Error('Algo không trùng OCC checkpoint; không tự hủy lệnh');
+   }
    if(amt===0){
+    checkingStep=stepped;
     // Verify FLAT twice before modifying exchange-side protective orders.
     const verified=await this.inspect();
     if(verified.positionBTC!==0||verified.positionSourcesAgree!==true||verified.dualSidePosition!==false||verified.openOrders!==0||
        verified.openAlgos!==algo.length)
      throw Error('Binance chưa xác nhận BTC FLAT và số SL/TP ổn định');
+    const prior=stepped?readReversalIntent(this):null;
+    let settled=null;
+    if(stepped&&prior?.phase==='STALE_ALGO_CANCEL_SENDING'){
+     // A lost DELETE reply must be resolved by ID before moving on to
+     // another leg. An active or unrecognized order keeps trading locked.
+     settled=await this.resolveStepCleanupCancel(owned,prior,ours,{allowRetry:!!recovery});
+    }else if(stepped&&(prior?.phase!=='PROTECTED'||prior.clientId!==entry.clientPrefix||String(prior.orderId)!==String(entry.orderId)))
+     throw Error('Intent OCC khác vị thế đã đóng; chưa thể dọn SL/TP');
     for(const item of ours){
+     if(String(item.algoId)===settled)continue;
      const current=await this.inspect();
      if(current.positionBTC!==0||current.positionSourcesAgree!==true||current.dualSidePosition!==false||current.openOrders!==0)
       throw Error('Vị thế BTC thay đổi trước khi hủy Algo');
-     this.saveIntent({phase:'STALE_ALGO_CANCEL_SENDING',
-      oldClientId:managed.entry.clientPrefix,removingAlgoId:String(item.algoId),at:Date.now()});
+     this.recordCleanupCancel(managed.entry,item.algoId,stepped);
      await this.api.del('/fapi/v1/algoOrder',{symbol:this.symbol,algoId:item.algoId});
     }
-    const left=await this.api.get('/fapi/v1/openAlgoOrders',{symbol:this.symbol});
-    if(!Array.isArray(left)||left.some(x=>ids.has(String(x.algoId))))throw Error('Còn lệnh SL/TP cũ chưa hủy sau khi vị thế đóng');
-    const other=left.length?left.length:0;
-    if(other)throw Error('Có lệnh điều kiện ngoài OCC, không mở lệnh mới');
-    new ProtectionCheckpoint(this.protectionPath).save({phase:'IDLE',entry:null,stop:null,tps:[],inFlight:null,halted:false});
-    this.saveIntent({phase:'CLEARED',at:Date.now()});
-    this.activeProtection=null;this.previousProtection=null;this.observeExistingOnly=false;this.log('FLAT','Đã đóng BTCUSDT Futures thật, hủy lệnh cũ và xác nhận sạch');
+    await verifyEmptySymbol(this);
+    this.clearClosedProtection(ours.length);
+    this.log('FLAT',this.symbol+' đã đóng hết. Binance xác nhận không còn lệnh chờ.');
    }else{
-    if(Math.sign(amt)!==(managed.entry.side==='LONG'?1:-1)||
-       !ours.some(x=>String(x.algoId)===String(managed.stop.id)&&
-         x.clientAlgoId===managed.stop.clientId&&x.orderType==='STOP_MARKET'&&
-         x.closePosition===true&&['NEW','ACCEPTED','PENDING_NEW'].includes(x.algoStatus)))
-     throw Error('Vị thế BTC đổi chiều hoặc lệnh SL đã mất; cần xử lý trên Binance Futures thật ngay');
+    const sameSide=Math.sign(amt)===(managed.entry.side==='LONG'?1:-1);
+    const stop=managed.stop,hasStop=ours.some(x=>matchesManagedStop(x,stop,Math.abs(amt))&&
+     ['NEW','ACCEPTED','PENDING_NEW'].includes(x.algoStatus));
+    if(sameSide&&!hasStop&&isSteppedStop(stop)){
+     // The conditional order can leave openAlgoOrders before the child
+     // MARKET fill reaches both position endpoints. Never close it twice.
+     checkingStep=true;
+     const row=await this.api.get('/fapi/v1/algoOrder',{symbol:this.symbol,algoId:stop.id});
+     if(row?.symbol!==this.symbol||row.positionSide!=='BOTH'||row.side!==owned.closeSide||
+       !matchesManagedStop(row,stop)||!['CANCELED','EXPIRED','REJECTED'].includes(row.algoStatus))
+      throw Error(this.symbol+' · Đợi Binance đối soát SL đã kích hoạt và vị thế còn lại');
+     const current=await this.inspect();
+     if(!current.positionSourcesAgree||current.positionBTC!==amt)
+      throw Error(this.symbol+' · Vị thế chưa đồng bộ sau khi SL ngừng hoạt động');
+     checkingStep=false;
+    }
+    if(!sameSide||!hasStop)
+     throw Error('Vị thế '+this.symbol+' đổi chiều hoặc lệnh SL đã mất; cần xử lý trên Binance Futures thật ngay');
+    if(recovery){
+     checkingStep=true;
+     const current=await this.inspect();
+     if(!current.positionSourcesAgree||current.positionBTC!==amt)throw Error('Vị thế Binance chưa đồng bộ sau khi dời SL');
+     await this.verifyManagedPositionForResume();
+     checkingStep=false;
+    }
+    if(this.config.stepStopEnabled&&Math.abs(amt)<Number(managed.entry.qty)){
+     checkingStep=true;
+     await advanceStepStop(this,{openAlgos:algo});
+    }
+    if(recovery){
+     this.stepMonitorRecovery=null;this.halted=false;this.error=null;
+     this.log('STEP_STOP_RECONCILED',this.symbol+' · Đã xác minh lại vị thế và SL/TP đang hoạt động.');
+    }
    }
   }catch(e){
 // Preserve explicit Auto ON selection, but block further entries while safety is unknown.
-this.halted=true;this.error=e.message;
-this.log('HALTED','Auto vẫn ON nhưng khóa giao dịch; cần kiểm tra Binance Futures thật: '+e.message);
+   this.halted=true;this.error=e.message;
+   this.log('HALTED','Đã khóa giao dịch '+this.symbol+': '+e.message);
+   // A verified STOP already guarded this position before the move began.
+   if(checkingStep||this.hasPendingStepStop()){
+    this.rememberStepMonitorFailure(this.error,recovery?recovery.remaining-1:6);
+    return;
+   }
+   this.stepMonitorRecovery=null;
    try{await this.emergencyCloseIfUnprotected();}
    catch(recovery){this.log('CRITICAL','Không thể xác nhận đã bảo vệ vị thế: '+recovery.message);}
   }finally{this.busy=false;}
  }
  async reconcileFlat({internalLock=false}={}){
+  this.assertNoPendingStepStop();
   if(!this.api||this.environment!=='production'||(this.busy&&!internalLock)||this.armed)
    throw Error('Chỉ đối soát khi đã ngắt Auto và có kết nối Futures thật');
   if(!internalLock)this.busy=true;

@@ -16,6 +16,17 @@ test('risk boundaries and LONG SHORT levels',()=>{
  const config=validateLiveConfig({tpMode:'Points',tp1Val:5,tp2Val:10,tp3Val:20});
  assert.equal(liveTargets(1000,'SHORT',config).tp1,995);
 });
+test('Stepped stops are opt-in and require strictly increasing finite targets in either TP mode',()=>{
+ for(const tpMode of ['Points','Percent']){
+  const unordered={tpMode,tp1Val:2,tp2Val:1,tp3Val:3};
+  assert.equal(validateLiveConfig(unordered).stepStopEnabled,false);
+  assert.throws(()=>validateLiveConfig({...unordered,stepStopEnabled:true}),/TP1 < TP2 < TP3/);
+  assert.throws(()=>validateLiveConfig({tpMode,stepStopEnabled:true,tp2Val:3}),/TP1 < TP2 < TP3/);
+  assert.throws(()=>validateLiveConfig({tpMode,stepStopEnabled:true,tp2Val:Infinity}),/tp2Val/);
+  assert.equal(validateLiveConfig({tpMode,stepStopEnabled:true,tp1Val:'1',tp2Val:'2',tp3Val:'10'}).stepStopEnabled,true);
+ }
+ for(const flag of ['true',null,1])assert.throws(()=>validateLiveConfig({stepStopEnabled:flag}),/ON hoặc OFF/);
+});
 
 test('live sizing preview warns before order and computes smallest supported cent margin',()=>{
  const filters={stepSize:.001,minQty:.001,minNotional:100};

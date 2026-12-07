@@ -61,6 +61,20 @@ test('Full real OCC Entry and STOP history is backfilled from Binance and durabl
  assert.equal(repeat.newFills,0);
  ledger.close();
 });
+for(const suffix of ['SL1','SL2'])test('Verified '+suffix+' exit backfills as SL after checkpoint cleanup',async t=>{
+ const ledger=new LiveStatsLedger(pathFor(t));t.after(()=>ledger.close());
+ const api=reader(),get=api.get.bind(api);
+ api.get=async(path,params)=>{
+  const rows=await get(path,params);
+  if(path==='/fapi/v1/allAlgoOrders')
+   return rows.map(row=>({...row,clientAlgoId:prefix+'-'+suffix,reduceOnly:true}));
+  return rows;
+ };
+ const {report}=await syncOCCLiveHistory(api,ledger);
+ assert.equal(report.summary.closed,1);
+ assert.deepEqual(report.positions[0].exitReasons,['SL']);
+ assert.equal(ledger.orders().find(row=>row.order_id==='202').client_id,prefix+'-'+suffix);
+});
 test('Unknown manual orders never appear in OCC stats',async t=>{
  const ledger=new LiveStatsLedger(pathFor(t));
  const api=reader();

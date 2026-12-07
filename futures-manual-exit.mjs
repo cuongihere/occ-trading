@@ -1,6 +1,7 @@
 // Manual exits are restricted to BTCUSDT positions proven to belong to OCC.
 // This module only validates fresh readbacks; it never submits/cancels orders.
 import {floorStep} from './futures-sizing.mjs';
+import {recordedProtectionLeg,matchesManagedStop} from './futures-managed-stop.mjs';
 const ACTIVE=new Set(['NEW','ACCEPTED','PENDING_NEW']);
 const name=/^OCC(?:BTC|M)-[0-9a-f]{14}$/;
 const positive=x=>Number.isFinite(Number(x))&&Number(x)>0?Number(x):null;
@@ -8,7 +9,7 @@ export function validateManagedExit({managed,account,algos,entryOrder,filters,ro
  if(!managed?.entry||!managed?.stop||!Array.isArray(managed.tps)||
    !name.test(String(managed.entry.clientPrefix||''))||!['LONG','SHORT'].includes(managed.entry.side))
   throw Error('Không có checkpoint OCC hợp lệ cho lệnh này');
- const entry=managed.entry,prefix=entry.clientPrefix,algoPrefix=entry.algoPrefix||prefix;
+ const entry=managed.entry,prefix=entry.clientPrefix;
  const symbol=entry.symbol||'BTCUSDT';
  if(expectedEntryOrderId!==null&&String(expectedEntryOrderId)!==String(entry.orderId))
   throw Error('Lệnh trên màn hình đã thay đổi; cập nhật lại trước khi chốt');
@@ -35,7 +36,7 @@ export function validateManagedExit({managed,account,algos,entryOrder,filters,ro
  if(!Array.isArray(algos))throw Error('Không đọc được các lệnh SL/TP trên Binance');
  const expected=new Map();
  for(const x of [managed.stop,...managed.tps]){
-  if(!x?.id||!x.role||!x.clientId||x.clientId!==algoPrefix+'-'+x.role||
+  if(!recordedProtectionLeg(entry,x)||
      expected.has(String(x.id)))throw Error('Checkpoint SL/TP thiếu hoặc trùng ID');
   expected.set(String(x.id),x);
  }
@@ -47,7 +48,7 @@ export function validateManagedExit({managed,account,algos,entryOrder,filters,ro
      !ACTIVE.has(String(o.algoStatus)))
    throw Error('Có lệnh Algo không thuộc OCC hoặc trạng thái không rõ; không chốt');
   const isSL=saved.role==='SL';
-  if(isSL?(o.orderType!=='STOP_MARKET'||o.closePosition!==true):
+  if(isSL?!matchesManagedStop(o,saved,qty):
      (o.orderType!=='TAKE_PROFIT_MARKET'||o.reduceOnly!==true||
       !positive(o.quantity)||Math.abs(Number(o.quantity)-Number(saved.qty))>1e-9))
    throw Error('Lệnh bảo vệ BTCUSDT không khớp checkpoint đã xác nhận');

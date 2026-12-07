@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {BrowserFutures} from './futures-browser-service.mjs';
@@ -65,6 +65,35 @@ test('Per-symbol settings, intent, SL/TP and audit DB never overwrite BTC settin
  const saved=JSON.parse(readFileSync(join(dir,'futures-ETHUSDT-settings.json'),'utf8'));
  assert.equal(saved.tp3Val,5);
  assert.equal(existsSync(join(dir,'futures-browser-settings.json')),false);
+});
+test('A stepped-stop choice persists only for its symbol, including partial edits and legacy restart',async t=>{
+ const {p,btc,dir}=fixture(t);
+ await p.add('XAUUSDT');await p.add('SOLUSDT');
+ const xau=p.get('XAUUSDT'),sol=p.get('SOLUSDT');
+ p.configure('XAUUSDT',{stepStopEnabled:true});
+ p.configure('XAUUSDT',{leverage:7});
+ assert.equal(xau.config.stepStopEnabled,true);
+ assert.equal(btc.config.stepStopEnabled,false);
+ assert.equal(sol.config.stepStopEnabled,false);
+ assert.throws(()=>p.configure('XAUUSDT',{tp2Val:1}),/TP1 < TP2 < TP3/);
+ assert.equal(xau.config.tp2Val,2);
+ btc.saveConfig({...btc.config,stepStopEnabled:true});
+ btc.saveConfig({leverage:6});
+ assert.equal(btc.config.stepStopEnabled,true);
+ await p.add('ETHUSDT');
+ assert.equal(p.get('ETHUSDT').config.stepStopEnabled,false);
+ const legacy={...sol.config,tp1Val:3,tp2Val:1};
+ delete legacy.stepStopEnabled;
+ writeFileSync(sol.path,JSON.stringify(legacy));
+ const reloaded=new UnifiedPortfolio({dataDir:dir,btc:new BrowserFutures({dataDir:dir,credentialVault:vault()}),publicGet:p.publicGet});
+ for(const symbol of ['BTCUSDT','XAUUSDT','SOLUSDT']){
+  assert.equal(reloaded.get(symbol).config.stepStopEnabled,symbol!=='SOLUSDT');
+  assert.equal(reloaded.get(symbol).armed,false);
+ }
+ assert.equal(reloaded.get('SOLUSDT').config.tp2Val,1);
+ reloaded.configure('XAUUSDT',{stepStopEnabled:false});
+ assert.equal(reloaded.get('XAUUSDT').config.stepStopEnabled,false);
+ assert.equal(reloaded.btc.config.stepStopEnabled,true);
 });
 test('Global AUTO selection persists but no Futures AUTO or exchange orders start on restart',async t=>{
  const {p,btc,dir}=fixture(t);

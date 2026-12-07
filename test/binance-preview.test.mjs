@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {defaultLiveConfig} from '../futures-sizing.mjs';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 test('Futures-only Windows app serves Binance as its only dashboard',()=>{
  const server=read('server.mjs'),html=read('BINANCE_UI_PREVIEW.html');
@@ -131,7 +132,7 @@ test('Binance status shows only four compact SL/TP projections, without separate
  assert.match(html,/\$\('positionAnalysis'\)\.hidden=!positionOpen/);
  assert.match(html,/\.compactRow\[hidden\]\{display:none!important\}/);
  assert.match(html,/x\.active&&x\.confirmed/);
- assert.match(html,/x\.origin!=='CHƯA_XÁC_MINH'/);
+ assert.match(html,/\['BOT_ĐANG_QUẢN_LÝ','KHỚP_CHECKPOINT'\]\.includes\(x\.origin\)/);
  assert.match(html,/x\.clientId\?\.endsWith\('-'\+role\)/);
  assert.match(html,/Binance xác minh/);
  assert.match(html,/Algo #/);
@@ -174,7 +175,9 @@ test('reconnect recovery keeps manual check clickable with DPAPI key even after 
 
 async function dashboardHarness(){
  const page=read('BINANCE_UI_PREVIEW.html');
- function element(){return {children:[],dataset:{},style:{},textContent:'',value:'',
+ function element(){return {children:[],dataset:{},style:{},textContent:'',checked:false,
+  get value(){return this._value??'';},set value(v){this._value=String(v);},
+  closest(){return this;},showModal(){this.open=true;},close(){this.open=false;},
   classList:{add(){},remove(){},toggle(){},contains(){return false;}},
   replaceChildren(){this.children=[];},append(...nodes){this.children.push(...nodes);},
   addEventListener(){},setAttribute(){},click(){if(!this.disabled)return this.onclick?.();}};}
@@ -186,13 +189,17 @@ async function dashboardHarness(){
  const verified=symbol=>({symbol,connected:true,armed:false,halted:false,recoveryStatus:'recovered',lastRecoveryCheck:123456789,
   account:{positionBTC:0,openOrders:0,openAlgos:0}});
  const btc={...verified('BTCUSDT'),credentialSaved:true};
+ const positions={};
  const requests=[],confirmations=[],timers=[],alerts=[];
  const operator={confirm:true,answer:''};
  const response=(body,ok=true)=>({ok,json:async()=>structuredClone(body)});
  const fetch=async(path,options)=>{
   if(path==='/api/binance/live-status')return response(btc);
   if(path==='/api/unified/status')return response({rows});
-  if(path.startsWith('/api/unified/position?'))return response({status:'flat',warnings:[]});
+  if(path==='/api/binance/position-analysis'||path.startsWith('/api/unified/position?')){
+   const symbol=new URL(path,'http://localhost').searchParams.get('symbol')||'BTCUSDT';
+   return response(positions[symbol]||{status:'flat',warnings:[]});
+  }
   if(path.startsWith('/api/unified/quote?'))return response({price:1});
   if(options?.method==='POST')return new Promise(resolve=>{
    requests.push({path,data:JSON.parse(options.body),resolve:(body,ok)=>resolve(response(body,ok))});
@@ -208,9 +215,63 @@ async function dashboardHarness(){
  const pick=symbol=>card(symbol).children[0].click();
  const feedback=()=>[el('apiError'),el('reconcileStatus'),el('altActionStatus')].map(node=>node.textContent).join(' ');
  const refreshBtc=timers.find(timer=>timer.ms===5000).fn;
+ const refreshPosition=timers.find(timer=>timer.fn.name==='refreshPositionAnalysis').fn;
  const poll=timers.find(timer=>timer.fn.name==='refresh'&&timer.ms===1000).fn;
- return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll};
+ return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll,positions,refreshPosition};
 }
+
+test('Stepped-stop settings read and save the selected symbol from its own settings control',async()=>{
+ const {el,rows,btc,pick,card,requests,refreshBtc,poll,tick}=await dashboardHarness();
+ for(const row of rows)row.config={...defaultLiveConfig};
+ btc.config=rows[0].config;
+ await refreshBtc();await poll();
+ const settings=symbol=>card(symbol).children[2].children[0].click();
+ settings('BTCUSDT');
+ assert.equal(el('autoConfigDetails').open,true);
+ assert.equal(el('stepStopEnabled').checked,false);
+ el('stepStopEnabled').checked=true;el('save').click();
+ assert.equal(requests.at(-1).path,'/control/live/config');
+ assert.equal(requests.at(-1).data.stepStopEnabled,true);
+ requests.at(-1).resolve({ok:true});rows[0].config.stepStopEnabled=true;await tick();await poll();
+ settings('XAUUSDT');await tick();
+ assert.equal(el('coinSettingsDialog').open,true);
+ assert.equal(el('coinStepStopEnabled').checked,false);
+ el('coinCopyBTC').click();
+ assert.equal(el('coinStepStopEnabled').checked,true);
+ const save=el('coinSave').click();
+ assert.equal(requests.at(-1).path,'/control/unified/config');
+ assert.equal(requests.at(-1).data.symbol,'XAUUSDT');
+ assert.equal(requests.at(-1).data.config.stepStopEnabled,true);
+ rows[1].config.stepStopEnabled=true;requests.at(-1).resolve({ok:true});await save;
+ pick('NEARUSDT');settings('NEARUSDT');assert.equal(el('coinStepStopEnabled').checked,false);
+ settings('XAUUSDT');assert.equal(el('coinStepStopEnabled').checked,true);
+});
+
+test('BTC and alt panels show the signed stepped-stop trigger and hide ambiguous or unconfirmed levels',async()=>{
+ const {el,pick,positions,refreshPosition,tick}=await dashboardHarness();
+ const stop={role:'SL',clientId:'group-SL1',id:12000,status:'NEW',origin:'KHỚP_CHECKPOINT',
+  price:2.345678,step:1,quantityBTC:3,sharePercent:100,active:true,confirmed:true};
+ const snapshot={status:'open',position:{side:'LONG',quantityBTC:3},slProtected:true,ownershipVerified:true,
+  levels:[stop],warnings:[]};
+ positions.BTCUSDT={...snapshot,levels:[{...stop,price:98128.16,step:2,clientId:'group-SL2'}]};
+ await refreshPosition();
+ assert.equal(el('compactSLprice').textContent,'98,128.16');
+ assert.match(el('compactSLmeta').textContent,/Sau TP2 · Algo #12000/);
+ positions.BTCUSDT.levels.push({...stop,clientId:'group-SL',id:12001});
+ await refreshPosition();
+ assert.equal(el('compactSLprice').textContent,'—');
+ assert.doesNotMatch(el('compactSLmeta').textContent,/Sau TP/);
+ positions.XAUUSDT=snapshot;
+ pick('XAUUSDT');await tick();
+ const labels=()=>el('altOrderLevels').children.map(e=>e.textContent).join(' ');
+ assert.match(labels(),/SL sau TP1 2\.345678 · LIVE/);
+ positions.NEARUSDT={...snapshot,levels:[{...stop,confirmed:false}]};
+ pick('NEARUSDT');
+ assert.equal(labels(),'','Switching symbols clears the preceding trigger before the next read completes');
+ await tick();assert.doesNotMatch(labels(),/TP1|2\.345678/);
+ positions.XAUUSDT={...snapshot,levels:[{...stop,origin:'CHƯA_XÁC_MINH'}]};
+ pick('XAUUSDT');await tick();assert.doesNotMatch(labels(),/TP1|2\.345678/);
+});
 
 test('Both reconcile controls follow the selected coin through late results, periodic BTC refresh and saved-key reconnection',async()=>{
  const {el,rows,btc,verified,requests,confirmations,tick,pick,feedback,refreshBtc,poll}=await dashboardHarness();
@@ -386,7 +447,9 @@ test('Trade sidebar preserves separate API, live quote and scoped Auto settings 
  assert.match(settings,/class="configPrimary"/);
  assert.match(settings,/class="configTargets"/);
  const tradeConfig=settings.slice(0,settings.indexOf('<div class="squareSettings"'));
- assert.equal((tradeConfig.match(/<label/g)||[]).length,16,'Trading controls remain unchanged; Square modes have separate labels');
+ const tradeInputIds=[...tradeConfig.matchAll(/<label\b[^>]*>[\s\S]*?<(?:input|select)\b[^>]*\bid="([^"]+)"/g)].map(x=>x[1]);
+ assert.deepEqual(tradeInputIds,['marginUSDT','leverage','side','entryMode','limitBasis','limitOffsetPct','limitWaitSeconds',
+  'sl','mode','tp1','tp2','tp3','q1','q2','q3','reverseToggle','stepStopEnabled']);
  assert.match(settings,/id="squareEnabled"/);
  assert.match(settings,/id="squareSaveKey"/);
  for(const id of ['entryMode','limitBasis','limitOffsetPct','limitWaitSeconds'])
