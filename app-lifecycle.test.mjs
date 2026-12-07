@@ -87,6 +87,10 @@ test('supervised restart authenticates the request and holds the data lock until
  assert.equal(first.app,'occ-futures');
  assert.equal(first.state,'running');
  assert.equal((await fetch(url+'/api/app/status',{headers:{origin:'https://example.test'}})).status,403);
+ // A failed public chart request from the newly opened window must leave the lifecycle controls available.
+ const chart=await fetch(url+'/api/binance/occ-chart-compare?days=1&symbol=BTCUSDT');
+ assert.equal(chart.status,503);
+ assert.equal((await status()).instanceId,first.instanceId);
  const path='/control/app/restart';
  for(const options of [{origin:'https://example.test'},{'x-occ-local':'0'},{'x-occ-lifecycle':'stale'}]){
   assert.equal((await post(path,first.token,{headers:options})).status,403);

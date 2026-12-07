@@ -128,23 +128,28 @@ async function getComparisonCandles(days=7,symbol='BTCUSDT'){
    if(!Array.isArray(data))throw Error('Binance '+interval+' candles malformed');
    return data;
   };
-  const h4=get('4h',{startTime:String(start-12*H4),endTime:String(now),limit:'300'});
-  const m15=[],ids=new Set();
-  let cursor=start;
-  for(let page=0;page<6&&cursor<=now;page++){
-   const batch=await get('15m',{startTime:String(cursor),endTime:String(now),limit:'1000'});
-   if(!batch.length)throw Error('Binance M15 history missing near '+new Date(cursor).toISOString());
-   let prev=cursor-M15;
-   for(const bar of batch){
-    const t=Number(bar?.[0]);
-    if(!Number.isSafeInteger(t)||t<cursor||t<=prev||ids.has(t))
-     throw Error('Invalid or duplicate Binance M15 kline');
-    ids.add(t);m15.push(bar);prev=t;
+  const readM15=async()=>{
+   const m15=[],ids=new Set();
+   let cursor=start;
+   for(let page=0;page<6&&cursor<=now;page++){
+    const batch=await get('15m',{startTime:String(cursor),endTime:String(now),limit:'1000'});
+    if(!batch.length)throw Error('Binance M15 history missing near '+new Date(cursor).toISOString());
+    let prev=cursor-M15;
+    for(const bar of batch){
+     const t=Number(bar?.[0]);
+     if(!Number.isSafeInteger(t)||t<cursor||t<=prev||ids.has(t))
+      throw Error('Invalid or duplicate Binance M15 kline');
+     ids.add(t);m15.push(bar);prev=t;
+    }
+    cursor=prev+M15;
+    if(batch.length<1000)break;
    }
-   cursor=prev+M15;
-   if(batch.length<1000)break;
-  }
-  const h=await h4;
+   return m15;
+  };
+  const [h,m15]=await Promise.all([
+   get('4h',{startTime:String(start-12*H4),endTime:String(now),limit:'300'}),
+   readM15()
+  ]);
   if(h.length<20||m15.length<50)
    throw Error('Not enough Binance M15/H4 history for OCC chart');
   const last=Number(m15.at(-1)?.[0]);
