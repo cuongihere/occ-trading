@@ -1,5 +1,11 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## P&L OCC toàn thời gian
+
+Ô **P&L OCC · Toàn thời gian** cộng lãi/lỗ đã thực hiện trên Binance của các lượt khớp thuộc lệnh OCC ở tất cả các mã, rồi trừ phí đã trả bằng USDT. Phí vào lệnh và phần đã chốt ở TP1/TP2 được tính ngay khi lượt khớp được đồng bộ. PnL chưa chốt có ô riêng. Tổng này chưa gồm funding. Dấu * cạnh số tiền cho biết có phí trả bằng tài sản khác chưa quy đổi sang USDT.
+
+Giao dịch đã xác minh được lưu trong thư mục `data/` và vẫn tính khi đã quá 30 ngày hoặc khi xóa mã khỏi danh sách theo dõi. Giữ thư mục này khi cập nhật hoặc chuyển máy. Nếu lịch sử cục bộ bị mất, app chỉ có thể bổ sung các lượt khớp còn truy xuất và xác minh được từ Binance. Di chuột lên ô để xem số lượt khớp đã tính và thời điểm khớp gần nhất. Khi chưa có lượt khớp OCC xác minh được, app hiển thị **—**.
+
 ## Mở lại app khi còn vị thế OCC
 
 Giữ thư mục `data/` khi cập nhật và kết nối lại đúng tài khoản Binance. Với từng vị thế OCC còn mở, app đối chiếu lệnh vào, chiều, khối lượng còn lại và các SL/TP trên sàn với hồ sơ đã lưu. Khi xác minh thành công, app tự quản lý tiếp vị thế, kể cả khi **AUTO OFF**. Nếu đã bật **Dời SL theo TP** cho giao dịch đó, bot tiếp tục từ mức SL đã xác minh. Khi vị thế đóng, bot dọn các lệnh bảo vệ còn lại của giao dịch.

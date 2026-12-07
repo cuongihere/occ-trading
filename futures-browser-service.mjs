@@ -13,7 +13,7 @@ import {analyzeFuturesPosition} from './futures-position-analysis.mjs';
 import {projectCompactSLTP} from './futures-compact-pnl.mjs';
 import {validateManagedExit,manualExitControls} from './futures-manual-exit.mjs';
 import {LiveStatsLedger} from './binance-live-stats.mjs';
-import {syncOCCLiveHistory} from './futures-live-history.mjs';
+import {syncOCCLiveHistory,syncOCCPnlHistory} from './futures-live-history.mjs';
 import {installLimitEntry,readVerifiedLimit} from './futures-limit-entry.mjs';
 import {installProtectionRepair} from './futures-protection-repair.mjs';
 import {symbolExecutionFilters} from './futures-symbol-filters.mjs';
@@ -55,6 +55,7 @@ export class BrowserFutures{
   this.reverseSettleWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   this.pendingLimit=null;this.observeExistingOnly=false;
   this.historySyncTask=null;this.lastHistorySync=0;this.lastIncomeSync=0;this.lastExchangeTradeSync=0;this.lastExchangeTradeAttempt=0;this.historyError=null;this.historyCount=0;this.lastEntryTiming=null;
+  this.pnlHistoryTask=null;
   const unresolved=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
   if(['LIMIT_SENDING','LIMIT_PENDING','LIMIT_CANCEL_SENDING','LIMIT_PARTIAL_CLOSE_SENDING'].includes(unresolved?.phase))
    this.pendingLimit={...unresolved};
@@ -141,9 +142,30 @@ export class BrowserFutures{
  registerRealOrder({orderId,groupId,clientId,role,side}){
   const path=this.ledgerPath;
   mkdirSync(this.dir,{recursive:true});
-  const ledger=new LiveStatsLedger(path);
+  const ledger=new LiveStatsLedger(path,{symbol:this.symbol});
   try{return ledger.register({orderId,groupId,clientId,role,side});}
   finally{ledger.close();}
+ }
+ async refreshOCCPnlHistory({recentOnly=false}={}){
+  if(this.pnlHistoryTask){
+   if(!recentOnly)return this.pnlHistoryTask;
+   // A final symbol removal needs a fresh read after the Flat check, even
+   // when an older background pass was already running.
+   await this.pnlHistoryTask;
+  }
+  const api=this.api;
+  if(!api||!this.account)return null;
+  const task=(async()=>{
+   mkdirSync(this.dir,{recursive:true});
+   const ledger=new LiveStatsLedger(this.ledgerPath,{symbol:this.symbol});
+   try{
+    const checkpoint=this.activeProtection||this.previousProtection;
+    const intent=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
+    return await syncOCCPnlHistory(api,ledger,{checkpoint,intent,recentOnly});
+   }finally{ledger.close();}
+  })().catch(e=>{this.log('PNL_HISTORY_ERROR','Chưa đồng bộ đủ P&L '+this.symbol+' · '+e.message);return null;});
+  this.pnlHistoryTask=task;
+  try{return await task;}finally{if(this.pnlHistoryTask===task)this.pnlHistoryTask=null;}
  }
  async refreshRealHistory({force=false}={}){
   if(!this.api||!this.account)return null;
@@ -872,6 +894,8 @@ export class BrowserFutures{
     throw Error('Emergency close '+symbol+' not verified FLAT');
    await assertNoOpenEntries();
    this.saveIntent({...intent,phase:'EMERGENCY_CLOSED',closeId,closeOrderId:String(result.orderId),qty,at:Date.now()});
+   try{this.registerRealOrder({orderId:result.orderId,groupId:intent.clientId,clientId:closeId,role:'CLOSE',side:amt>0?'SELL':'BUY'});}
+   catch(e){this.log('HISTORY_ERROR','Chưa lưu được lệnh đóng khẩn cấp '+symbol+' · '+e.message);}
    this.log('EMERGENCY_CLOSED','Đã xác minh giảm vị thế '+symbol+' về 0; vẫn giữ khóa để đối soát');
   })();
   this.emergencyCloseTask=task;

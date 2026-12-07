@@ -33,7 +33,7 @@ test('Windows workflow tests and bundles all required runtime files',()=>{
  const build=read('BUILD_PORTABLE.ps1'),workflow=read('.github/workflows/windows-portable.yml');
  for(const file of ['server.mjs','server-feed.mjs','occ-signal-engine.mjs',
   'square-publisher.mjs','square-chart-render.mjs','START_WINDOWS.bat',
-  'BOOTSTRAP_RUNTIME.ps1'])
+  'BOOTSTRAP_RUNTIME.ps1','occ-pnl-worker.mjs'])
   assert.ok(build.includes("'"+file+"'"),'missing build asset: '+file);
  assert.match(workflow,/node --test/);
  assert.match(workflow,/BUILD_PORTABLE\.ps1/);

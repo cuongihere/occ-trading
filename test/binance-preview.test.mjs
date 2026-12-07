@@ -173,7 +173,7 @@ test('reconnect recovery keeps manual check clickable with DPAPI key even after 
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
 });
 
-async function dashboardHarness(){
+async function dashboardHarness({occPnl}={}){
  const page=read('BINANCE_UI_PREVIEW.html');
  function element(){return {children:[],dataset:{},style:{},textContent:'',checked:false,
   get value(){return this._value??'';},set value(v){this._value=String(v);},
@@ -194,6 +194,7 @@ async function dashboardHarness(){
  const operator={confirm:true,answer:''};
  const response=(body,ok=true)=>({ok,json:async()=>structuredClone(body)});
  const fetch=async(path,options)=>{
+  if(path==='/api/occ-pnl'&&occPnl)return occPnl();
   if(path==='/api/binance/live-status')return response(btc);
   if(path==='/api/unified/status')return response({rows});
   if(path==='/api/binance/position-analysis'||path.startsWith('/api/unified/position?')){
@@ -216,8 +217,9 @@ async function dashboardHarness(){
  const feedback=()=>[el('apiError'),el('reconcileStatus'),el('altActionStatus')].map(node=>node.textContent).join(' ');
  const refreshBtc=timers.find(timer=>timer.ms===5000).fn;
  const refreshPosition=timers.find(timer=>timer.fn.name==='refreshPositionAnalysis').fn;
+ const refreshReport=timers.find(timer=>timer.fn.name==='refreshReport').fn;
  const poll=timers.find(timer=>timer.fn.name==='refresh'&&timer.ms===1000).fn;
- return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll,positions,refreshPosition};
+ return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll,positions,refreshPosition,refreshReport};
 }
 
 test('Dashboard shows per-symbol SL/TP management with AUTO off only for a live, attached OCC position',async()=>{
@@ -506,24 +508,35 @@ test('Trade sidebar preserves separate API, live quote and scoped Auto settings 
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
 });
 
-test('30-day Binance Income with verified freshness is shown separately from OCC closed-trade Net',()=>{
+test('Top KPI uses only all-time verified OCC fills and history retains the independent BTC account income audit',()=>{
  const html=read('BINANCE_UI_PREVIEW.html');
  const top=html.slice(html.indexOf('<section class="kpis">'),html.indexOf('<section class="topgrid">'));
  const history=html.slice(html.indexOf('<section class="below">'),html.indexOf('</section>',html.indexOf('<section class="below">')));
- assert.match(top,/P&L Binance BTC · 30 ngày/);
- assert.match(top,/id="binanceIncomeTotal"/);
- assert.doesNotMatch(top,/id="realNet"/);
+ assert.match(top,/P&amp;L OCC · Toàn thời gian/);
+ assert.match(top,/id="occPnlTotal" class="value">—/);
+ assert.doesNotMatch(top,/id="realNet"|binanceIncomeTotal|30 ngày/i);
  assert.match(history,/id="realNet"/);
  assert.match(history,/id="occScopeWarning"/);
  assert.match(history,/id="incomeReconcileSummary"/);
- assert.match(html,/incomeLastCheckedAt=s\.lastIncomeSync\|\|null/);
- assert.match(html,/age<11\*60\*1000/);
- assert.match(html,/last7\?\.available===true/);
  assert.match(html,/matchedTradeIncomeUSDT/);
  assert.match(html,/unmatchedTradeIncomeUSDT/);
  assert.match(html,/không sử dụng Net OCC làm tổng P&L tài khoản/);
  const js=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
+});
+test('Dashboard renders verified all-symbol PnL, real zero, empty history and read failure independently of a selected symbol',async()=>{
+ let result={fillCount:45,netUSDT:-23.845,nonUSDTFeeFills:2},ok=true;
+ const {el,pick,tick,refreshReport}=await dashboardHarness({occPnl:()=>({ok,json:async()=>result})});
+ const total=el('occPnlTotal'),card=el('occPnlCard');
+ assert.equal(total.textContent,'-23.845 USDT*');assert.match(card.title,/45 lượt khớp/);
+ assert.match(card.title,/2 lượt khớp có phí ngoài USDT/);
+ pick('NEARUSDT');await tick();assert.equal(total.textContent,'-23.845 USDT*');
+ const refresh=async()=>{void refreshReport();await tick();};
+ result={fillCount:8,netUSDT:0,nonUSDTFeeFills:0};await refresh();
+ assert.equal(total.textContent,'0 USDT');assert.doesNotMatch(card.title,/chưa quy đổi/);
+ result={fillCount:0,netUSDT:null,nonUSDTFeeFills:0};await refresh();
+ assert.equal(total.textContent,'—');assert.match(card.title,/Chưa ghi nhận/);
+ ok=false;await refresh();assert.equal(total.textContent,'—');assert.match(card.title,/Chưa đọc được/);
 });
 test('BTC position is one full-width horizontal panel BELOW API and Auto settings, not the third top-grid column',()=>{
  const html=read('BINANCE_UI_PREVIEW.html');
@@ -595,8 +608,8 @@ test('Windows dashboard shows Binance unlinked realized fills separately and nev
 test('Windows history shows independent audited 30-day Binance PnL alongside unmatched OCC fills',()=>{
  const html=read('BINANCE_UI_PREVIEW.html'),history=read('futures-live-history.mjs'),
   report=read('binance-live-stats.mjs');
- assert.match(html,/id="binanceIncomeTitle"/);
- assert.match(html,/P&L Binance BTC · 30 ngày/);
+ assert.match(html,/id="incomeAuditSummary"/);
+ assert.match(html,/BINANCE BTCUSDT 30 NGÀY \(toàn tài khoản\)/);
  assert.match(html,/id="incompleteOccHistory"/);
  assert.match(html,/entryOrderId/);
  assert.match(html,/incomeAudit30/);

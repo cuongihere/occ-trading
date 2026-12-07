@@ -1,5 +1,6 @@
 // Unified multi-symbol Futures workbench. Paper Trading and all paper endpoints removed.
 import {createServer} from 'node:http';
+import {Worker} from 'node:worker_threads';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -9,6 +10,7 @@ import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {readLiveReport} from './binance-live-stats.mjs';
 import {buildOCCChartComparison,projectVerifiedChartPosition,readVerifiedChartHistory} from './futures-chart-compare.mjs';
 import {BrowserFutures} from './futures-browser-service.mjs';
+import {createOCCPnlHistoryPoll} from './futures-live-history.mjs';
 import {SquarePublisher} from './square-publisher.mjs';
 import {OccSquareScanner} from './occ-square-scanner.mjs';
 import {UnifiedPortfolio,validSymbol} from './unified-portfolio.mjs';
@@ -17,6 +19,20 @@ const args=new Set(process.argv.slice(2));
 if(args.has('--help')){console.log('node server.mjs | BTCUSDT Futures only | DATA_DIR and PORT optional');process.exit(0);}
 if(args.size)throw Error('Unknown argument. Paper Trading has been removed.');
 const dir=resolve(process.env.DATA_DIR||'./data');mkdirSync(dir,{recursive:true,mode:0o700});
+// SQLite is synchronous. Keep an all-time scan off the order and feed event loop,
+// and share one scan when multiple dashboard tabs refresh together.
+let dashboardPnlRead;
+function readDashboardPnl(){
+ if(!dashboardPnlRead){
+  dashboardPnlRead=new Promise((resolve,reject)=>{
+   const worker=new Worker(new URL('./occ-pnl-worker.mjs',import.meta.url),{workerData:dir});
+   worker.once('message',resolve);
+   worker.once('error',reject);
+   worker.once('exit',code=>{if(code!==0)reject(new Error('OCC P&L worker exited with code '+code));});
+  }).finally(()=>{dashboardPnlRead=null;});
+ }
+ return dashboardPnlRead;
+}
 const lock=new DatabaseSync(resolve(dir,'runner-lock.sqlite'));
 try{lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS lock_owner(id INTEGER);');}
 catch{console.error('Another OCC Futures process owns this data directory.');process.exit(1);}
@@ -297,6 +313,14 @@ const server=createServer(async(req,res)=>{
    return res.end(JSON.stringify({events:events.slice(-500).reverse(),warnings}));
   }catch(e){res.writeHead(500);return res.end(JSON.stringify({error:e.message}));}
  }
+ if(req.url==='/api/occ-pnl'){
+  res.setHeader('Content-Type','application/json;charset=utf-8');
+  try{return res.end(JSON.stringify(await readDashboardPnl()));}
+  catch(error){
+   console.error('OCC P&L:',error.message);
+   res.writeHead(503);return res.end(JSON.stringify({error:'Chưa đọc được đầy đủ lịch sử khớp lệnh OCC.'}));
+  }
+ }
  if(new URL(req.url,'http://localhost').pathname==='/api/unified/status'){
   res.setHeader('Content-Type','application/json;charset=utf-8');
   return res.end(JSON.stringify(portfolio.status()));
@@ -375,6 +399,9 @@ const squareScan=setInterval(()=>{
 const liveHistoryRefresh=setInterval(()=>browserFutures.refreshRealHistory()
  .catch(e=>console.error('Binance OCC history:',e.message)),60000);
 liveHistoryRefresh.unref();
+const pollPnlHistory=createOCCPnlHistoryPoll(portfolio);
+const pnlHistoryRefresh=setInterval(()=>pollPnlHistory().catch(e=>console.error('OCC P&L history:',e.message)),15000);
+pnlHistoryRefresh.unref();
 server.listen(port,'127.0.0.1',()=>{
  console.log('BTCUSDT Futures http://127.0.0.1:'+port+'/binance; AUTO OFF by default');
  browserFutures.restoreSavedConnection().then(()=>{if(browserFutures.api)return portfolio.connectPeers();})
@@ -384,7 +411,7 @@ server.listen(port,'127.0.0.1',()=>{
 });
 function shutdown(code=0){
  if(closing)return;closing=true;
- clearInterval(limitMonitor);clearInterval(accountRefresh);clearInterval(liveHistoryRefresh);clearInterval(unifiedMonitor);clearInterval(squareScan);
+ clearInterval(limitMonitor);clearInterval(accountRefresh);clearInterval(liveHistoryRefresh);clearInterval(pnlHistoryRefresh);clearInterval(unifiedMonitor);clearInterval(squareScan);
  portfolio.stopFeeds();
  portfolio.detach().catch(e=>console.error('Shutdown peer audit:',e.message));
  try{browserFutures.close();}catch{}

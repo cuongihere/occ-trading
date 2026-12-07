@@ -913,7 +913,7 @@ body.coinAlt #altAutoControl{display:none!important}
  <div class="kpi"><div class="label">Equity</div><div id="equity" class="value">—</div><div class="detail">USDT · Margin balance</div></div>
  <div class="kpi"><div class="label">PnL mở</div><div id="unrealized" class="value">—</div><div class="detail">USDT · Futures</div></div>
  <div class="kpi"><div class="label">Vị thế mở</div><div id="unifiedPositionCount" class="value">0</div><span id="btcPosition" hidden>—</span><div class="detail">Các mã đang quản lý</div></div>
- <div class="kpi" title="Binance Income BTCUSDT toàn tài khoản · Realized P&L + phí + funding, không gồm lãi/lỗ chưa chốt. Chỉ hiển thị tổng 30 ngày sau khi quét đủ dữ liệu."><div class="label" id="binanceIncomeTitle">P&L Binance BTC · 30 ngày</div><div id="binanceIncomeTotal" class="value">—</div><div id="incomeKpiDetail" class="detail">Đang đối soát Binance Income 30 ngày</div></div>
+ <div class="kpi" id="occPnlCard" title="Đang đọc lịch sử khớp lệnh OCC"><div class="label">P&amp;L OCC · Toàn thời gian</div><div id="occPnlTotal" class="value">—</div><div id="occPnlDetail" class="detail">Đang đọc lịch sử khớp lệnh OCC</div></div>
 </section>
 <main class="terminalWorkspace">
 <aside class="terminalWatch"><div class="terminalHeading"><span>THỊ TRƯỜNG</span><small>USDⓈ-M</small></div><section class="symbolStrip" aria-label="Chọn coin giao dịch">
@@ -1226,22 +1226,34 @@ const color=(el,n)=>{el.classList.remove('positive','negative');if(Number(n)>0)e
 const vn=t=>t==null?'—':new Date(t).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour12:false});
 const numbers=['marginUSDT','leverage','sl','tp1','tp2','tp3','q1','q2','limitOffsetPct','limitWaitSeconds'];
 let setupLoaded=false,autoBusy=false,editingUntil=0,saveTimer=null,liveReport=null;
-let incomeLastCheckedAt=null,incomeIsConnected=false;
-function renderBinanceIncomeKpi(){
- const last7=liveReport?.incomeAudit,month=liveReport?.incomeAudit30;
- const age=incomeLastCheckedAt==null?Infinity:Date.now()-Number(incomeLastCheckedAt);
- const fresh=incomeIsConnected&&age>=0&&age<11*60*1000;
- const monthOk=fresh&&month?.complete30d===true&&Number.isFinite(month.totalUSDT);
- const weekOk=fresh&&last7?.available===true&&Number.isFinite(last7.totalUSDT);
- const val=monthOk?month.totalUSDT:weekOk?last7.totalUSDT:null;
- $('binanceIncomeTitle').textContent=monthOk?'P&L BINANCE BTC · 30 NGÀY':
-  'P&L BINANCE BTC · 7 NGÀY';
- $('binanceIncomeTotal').textContent=val===null?'—':fmt(val,3);
- color($('binanceIncomeTotal'),val);
- $('incomeKpiDetail').textContent=monthOk?
-  'USDT · gồm funding · 7 ngày: '+fmt(last7?.totalUSDT??0,3):
-  weekOk?'USDT · 7 ngày · chưa quét đủ lịch sử 30 ngày':
-  'Income chưa đối soát đủ · bấm Làm mới';
+let occPnlRefreshing=false;
+async function refreshOccPnl(){
+ if(occPnlRefreshing)return;
+ occPnlRefreshing=true;
+ let net=null,detail='Chưa đọc được lịch sử khớp lệnh OCC.',feeNote='';
+ try{
+  const response=await fetch('/api/occ-pnl',{cache:'no-store'});
+  if(response.ok){
+   const pnl=await response.json();
+   if(pnl.fillCount===0&&pnl.netUSDT===null)detail='Chưa ghi nhận lượt khớp lệnh OCC trên Binance.';
+   else if(Number.isSafeInteger(pnl.fillCount)&&pnl.fillCount>0&&Number.isFinite(pnl.netUSDT)){
+    net=pnl.netUSDT;
+    detail=fmt(pnl.fillCount,0)+' lượt khớp OCC đã xác minh trên Binance, tất cả các mã trong lịch sử đã lưu. P&L đã thực hiện sau phí USDT, chưa gồm funding.';
+    if(Number.isSafeInteger(pnl.lastFillAt))detail+=' Lượt khớp gần nhất '+vn(pnl.lastFillAt)+'.';
+    if(pnl.nonUSDTFeeFills>0){
+     feeNote='*';
+     detail+=' * Có '+fmt(pnl.nonUSDTFeeFills,0)+' lượt khớp có phí ngoài USDT chưa quy đổi.';
+    }
+   }
+  }
+ }catch{
+  // The local ledger will be retried on the next history refresh.
+ }finally{occPnlRefreshing=false;}
+ const value=$('occPnlTotal');
+ value.textContent=net===null?'—':fmt(net,Math.abs(net)<0.001?8:3)+' USDT'+feeNote;
+ color(value,net);
+ $('occPnlDetail').textContent=detail;
+ $('occPnlCard').title=detail;
 }
 let marketSnapshot=null,marketRefreshing=false;
 let positionAnalysisRefreshing=false,manualBusy=false,manualSnapshot=null,manualPosition=null;
@@ -1439,8 +1451,6 @@ async function refreshLive(){
   const r=await fetch('/api/binance/live-status',{cache:'no-store'});
   if(!r.ok)throw Error('HTTP '+r.status);
   const s=await r.json(),a=s.account||null,protectionOnly=managesProtectionOnly(s);
-   incomeLastCheckedAt=s.lastIncomeSync||null;incomeIsConnected=!!s.connected;
-   renderBinanceIncomeKpi();
   if(!setupLoaded&&s.config){applyConfig(s.config);setupLoaded=true;scheduleSizingValidation();if(s.connected)$('credentialEditor').open=false;}
   $('connection').textContent=s.connected?'BINANCE KẾT NỐI':s.error?'API LỖI · THỬ LẠI':s.credentialSaved?'ĐANG KẾT NỐI':'CHƯA KẾT NỐI';
   $('connection').className='status'+(s.connected?' ok':s.error?' bad':'');
@@ -1545,11 +1555,11 @@ function drawCurve(){
  if(!curveData.length){ctx.fillStyle='#9db3c8';ctx.textAlign='center';ctx.fillText('Chưa có giao dịch OCC đã xác minh',w/2,h/2);ctx.textAlign='start';}
 }
 async function refreshReport(){
+ void refreshOccPnl();
  try{
   const r=await fetch('/api/binance/live-report',{cache:'no-store'});
   if(!r.ok)throw Error('HTTP '+r.status);
   const data=await r.json();liveReport=data;
-  renderBinanceIncomeKpi();
   const s=data.summary||{};
   $('realNet').textContent=fmt(s.netExFundingUSDT,2);
   $('historyDrawerBrief').textContent=(s.closed||0)+' lệnh đã đóng · '+

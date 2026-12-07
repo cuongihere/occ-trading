@@ -8,6 +8,8 @@ import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {validateLiveConfig} from './futures-sizing.mjs';
+import {LiveStatsLedger,listOCCLedgers} from './binance-live-stats.mjs';
+import {syncOCCPnlHistory} from './futures-live-history.mjs';
 
 const MARKET='https://fapi.binance.com';
 export const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
@@ -26,6 +28,7 @@ export class UnifiedPortfolio{
   this.btc=btc;this.clock=clock;this.monotonicClock=monotonicClock;
   this.publicGet=publicGet||this.fetchMarket.bind(this);
   this.peers=new Map();this.engines=new Map();this.marketCache=null;this.marketAt=0;
+  this.pnlArchives=new Map();
   this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
   this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
@@ -58,6 +61,43 @@ export class UnifiedPortfolio{
   return list;
  }
  sessions(){return new Map([['BTCUSDT',this.btc],...this.peers]);}
+ pnlHistorySessions(){
+  const sessions=this.sessions(),source=this.btc.api;
+  if(!source?.key||!source.secret)return sessions;
+  for(const {symbol,path} of listOCCLedgers(this.dir)){
+   if(sessions.has(symbol))continue;
+   let archive=this.pnlArchives.get(symbol);
+   if(!archive){
+    archive={archived:true,complete:false,refreshOCCPnlHistory:()=>this.refreshArchivedPnl(symbol,path,archive)};
+    this.pnlArchives.set(symbol,archive);
+   }
+   if(!archive.complete)sessions.set(symbol,archive);
+  }
+  return sessions;
+ }
+ async refreshArchivedPnl(symbol,path,archive){
+  // A retired symbol only gets access to signed GETs for its own ledger.
+  // Completed historical scans can return without even opening a transport.
+  const source=this.btc.api;
+  const current=()=>source?.key&&source.secret&&source===this.btc.api&&this.pnlArchives.get(symbol)===archive;
+  if(!current())return null;
+  let transport;
+  const ledger=new LiveStatsLedger(path,{symbol});
+  const reader={get:async(endpoint,params)=>{
+   if(!current())throw Error('Đã thay đổi kết nối lịch sử '+symbol);
+   transport??=this.btc.transportFactory({apiKey:source.key,apiSecret:source.secret,environment:'production',
+    allowedSymbols:[symbol],unifiedConsent:'OCC_UNIFIED_SYMBOL_EXECUTOR',productionConsent:'I_ACCEPT_LIVE_BTCUSDT'});
+   const response=await transport.get(endpoint,params);
+   if(!current())throw Error('Đã thay đổi kết nối lịch sử '+symbol);
+   return response;
+  }};
+  try{
+   const result=await syncOCCPnlHistory(reader,ledger,{archived:true});
+   if(current()&&result.archiveComplete)archive.complete=true;
+   return result;
+  }
+  finally{try{transport?.close();}finally{ledger.close();}}
+ }
  get(symbol){
   if(symbol==='BTCUSDT')return this.btc;
   return this.peers.get(symbol)||null;
@@ -167,7 +207,16 @@ export class UnifiedPortfolio{
   if(this.peers.has(symbol))return this.status();
   if(this.rows.length>=MAX_ADDITIONAL_SYMBOLS)throw Error('Tối đa '+MAX_ADDITIONAL_SYMBOLS+' coin bổ sung để kiểm soát Binance rate limit');
   await this.verifyContract(symbol);
+  this.pnlArchives.delete(symbol);
   const peer=this.createPeer(symbol);
+  if(existsSync(peer.ledgerPath)){
+   // The previous retirement only covered trades before this re-add. Reset
+   // it locally even if subsequent signed reads fail before the next removal.
+   try{
+    const ledger=new LiveStatsLedger(peer.ledgerPath,{symbol});
+    try{ledger.markOCCPnlWindow('occ_pnl_archived_at',0);}finally{ledger.close();}
+   }catch(error){this.log(symbol,'PNL_HISTORY_ERROR',error.message);}
+  }
   peer.saveConfig({...this.btc.config,stepStopEnabled:false}); // A new symbol requires its own stepped-stop opt-in.
   this.rows.push({symbol,selected:false});this.persist();
   if(this.feedsStarted)this.startFeed(symbol);
@@ -181,13 +230,27 @@ export class UnifiedPortfolio{
  async remove(symbol){
   const s=this.peers.get(symbol);
   if(!s)throw Error('Không có coin trong danh sách');
-  if(s.armed||s.busy||s.pendingLimit||s.activeProtection||s.previousProtection||s.halted)
-   throw Error('Coin có vị thế hoặc checkpoint chưa đối soát; không được xóa');
-  if(!s.api)throw Error('Phải kết nối và xác minh Binance trước khi xóa coin');
+  const api=s.api;
+  const assertRemovable=()=>{
+   if(this.peers.get(symbol)!==s||s.armed||s.busy||s.pendingLimit||s.activeProtection||s.previousProtection||s.halted)
+    throw Error('Coin có vị thế hoặc checkpoint chưa đối soát; không được xóa');
+   if(!api||s.api!==api)throw Error('Phải kết nối và xác minh Binance trước khi xóa coin');
+  };
+  assertRemovable();
   // Never infer FLAT from a stale account snapshot. Read real exchange twice.
-  const first=await s.inspect(),second=await s.inspect();
-  if([first,second].some(a=>a.positionBTC!==0||a.openOrders!==0||a.openAlgos!==0))
-   throw Error('Binance còn vị thế hoặc STOP/TP '+symbol+'; không xóa');
+  const verifyFlat=async()=>{
+   const a=await s.inspect();
+   if(a.positionBTC!==0||a.openOrders!==0||a.openAlgos!==0)
+    throw Error('Binance còn vị thế hoặc STOP/TP '+symbol+'; không xóa');
+  };
+  await verifyFlat();
+  if(existsSync(s.ledgerPath)||existsSync(s.protectionPath)){
+   // Save recent fills while this signed session is still available. A later
+   // archive pass can recover them if Binance is temporarily unavailable.
+   try{await s.refreshOCCPnlHistory({recentOnly:true});}
+   catch(error){this.log(symbol,'PNL_HISTORY_ERROR',error.message);}
+  }
+  assertRemovable();await verifyFlat();assertRemovable();
   s.close();const feed=this.feeds.get(symbol);this.feeds.delete(symbol);feed?.disconnect();
   this.peers.delete(symbol);this.engines.delete(symbol);this.marketQuotes.delete(symbol);this.lastSignals.delete(symbol);
   this.rows=this.rows.filter(x=>x.symbol!==symbol);this.persist();

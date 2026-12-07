@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
-import {existsSync} from 'node:fs';
-// Only Binance-verified BTCUSDT fills of explicitly registered OCC bot orders count.
+import {existsSync,readdirSync} from 'node:fs';
+import {join} from 'node:path';
+// Only Binance-verified fills of explicitly registered OCC bot orders count.
 // No heuristic attribution, paper fills, manual positions or estimated costs.
 const number=(v,k)=>{const x=Number(v);if(!Number.isFinite(x))throw Error('Invalid '+k);return x;};
 const EPS=1e-8;
@@ -114,6 +115,13 @@ export class LiveStatsLedger{
  }
  historyMeta(key){
   return Number(this.#db.prepare("SELECT value FROM history_meta WHERE key=?").get(key)?.value)||null;
+ }
+ markOCCPnlWindow(key,at){
+  if(!['occ_pnl_recent_end','occ_pnl_history_end','occ_pnl_history_completed_at','occ_pnl_archived_at',
+       'occ_pnl_recent_span','occ_pnl_history_span'].includes(key)||
+     !Number.isSafeInteger(at)||at<0)throw Error('Invalid OCC P&L history cursor');
+  this.#db.prepare("INSERT INTO history_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+   .run(key,String(at));
  }
  // Exchange trades are separate from OCC. Never infer affiliation by time or price.
  ingestExchange(rows,checkedAt=Date.now(),startAt=checkedAt-7*86400000){
@@ -359,6 +367,80 @@ export function readLiveReport(path,{symbol='BTCUSDT'}={}){
  }
  finally{db.close();}
 }
+
+// Fills and order IDs are local to a symbol's ledger. Archived account fills
+// can acquire an OCC order match after their original import. Count them once.
+function readSymbolPnl(path){
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{
+  const hasExchange=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exchange_fills'").get();
+  // Discovering a conditional child may precede finding its parent Entry.
+  // Keep such fills in the audit until the owning position is identifiable.
+  const owned=`WITH entries AS (
+    SELECT group_id,MIN(side) AS side FROM orders WHERE role='ENTRY'
+    GROUP BY group_id HAVING COUNT(*)=1
+   ), owned AS (
+    SELECT o.order_id,o.side FROM orders o JOIN entries e USING(group_id)
+    WHERE o.role='ENTRY' OR o.side!=e.side
+   )`;
+  let matched='SELECT f.* FROM fills f JOIN owned o ON o.order_id=f.order_id AND o.side=f.side';
+  let conflict='0';
+  if(hasExchange){
+   matched+=` UNION ALL SELECT e.* FROM exchange_fills e
+    JOIN owned o ON o.order_id=e.order_id AND o.side=e.side
+    WHERE NOT EXISTS (SELECT 1 FROM fills f WHERE f.fill_id=e.fill_id)`;
+   // Each source deduplicates during import, but disagreement between
+   // sources must not silently pick a price, fee, or even a different order.
+   conflict=`EXISTS(SELECT 1 FROM fills f JOIN exchange_fills e USING(fill_id)
+    WHERE (f.order_id,f.side,f.qty,f.price,f.realized,f.fee,f.asset,f.filled_at)
+       IS NOT (e.order_id,e.side,e.qty,e.price,e.realized,e.fee,e.asset,e.filled_at)
+     AND EXISTS(SELECT 1 FROM owned o WHERE
+      (o.order_id=f.order_id AND o.side=f.side) OR (o.order_id=e.order_id AND o.side=e.side)))`;
+  }
+  const row=db.prepare(`${owned},matched AS (${matched})
+   SELECT COUNT(*) AS fillCount,TOTAL(realized) AS grossRealizedUSDT,
+    TOTAL(CASE WHEN asset='USDT' THEN fee ELSE 0 END) AS usdtFees,
+    COUNT(CASE WHEN asset!='USDT' AND fee!=0 THEN 1 END) AS nonUSDTFeeFills,
+    MIN(filled_at) AS firstFillAt,MAX(filled_at) AS lastFillAt,${conflict} AS conflict FROM matched`).get();
+  if(row.conflict)throw Error('Lịch sử OCC và lịch sử tài khoản Binance khác nhau cho cùng một lần khớp');
+  return row;
+ }finally{db.close();}
+}
+
+export function listOCCLedgers(dataDir){
+ let files;
+ try{files=readdirSync(dataDir);}catch(error){if(error.code==='ENOENT')return [];throw error;}
+ const ledgers=[];
+ for(const file of files){
+  // BTC uses the historical unsuffixed filename. Only exact executor
+  // filenames qualify, including ledgers for symbols removed from the UI.
+  const match=/^binance-(?:([A-Z0-9]{2,20}USDT)-)?live-stats\.sqlite$/.exec(file);
+  if(!match||match[1]==='BTCUSDT')continue;
+  ledgers.push({symbol:match[1]||'BTCUSDT',path:join(dataDir,file)});
+ }
+ return ledgers;
+}
+
+export function readAllTimeOCCPnl(dataDir){
+ const result={netUSDT:null,grossRealizedUSDT:null,usdtFees:null,fillCount:0,
+  nonUSDTFeeFills:0,firstFillAt:null,lastFillAt:null};
+ let gross=0,fees=0;
+ for(const {path} of listOCCLedgers(dataDir)){
+  const row=readSymbolPnl(path);
+  if(!row.fillCount)continue;
+  gross+=row.grossRealizedUSDT;fees+=row.usdtFees;
+  result.fillCount+=row.fillCount;result.nonUSDTFeeFills+=row.nonUSDTFeeFills;
+  result.firstFillAt=Math.min(result.firstFillAt??row.firstFillAt,row.firstFillAt);
+  result.lastFillAt=Math.max(result.lastFillAt??row.lastFillAt,row.lastFillAt);
+ }
+ if(result.fillCount){
+  result.grossRealizedUSDT=Number(gross.toFixed(8));
+  result.usdtFees=Number(fees.toFixed(8));
+  result.netUSDT=Number((gross-fees).toFixed(8));
+ }
+ return result;
+}
+
 export async function syncKnownOrderFills(reader,ledger){
  const orders=ledger.orders();
  let added=0;

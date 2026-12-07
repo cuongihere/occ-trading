@@ -9,10 +9,12 @@ const sideFor=side=>side==='LONG'?'BUY':side==='SHORT'?'SELL':null;
 // Backfill 30 days using strictly <7-day requests; split saturated pages so
 // old STOP fills cannot silently disappear from historical OCC statistics.
 export const HISTORY_DAYS=30;
-export async function fetchWindowedOrderHistory(api,endpoint,{now=Date.now(),days=HISTORY_DAYS,maxCalls=64,symbol='BTCUSDT'}={}){
+export async function fetchWindowedOrderHistory(api,endpoint,{now=Date.now(),days=HISTORY_DAYS,startTime=null,maxCalls=64,symbol='BTCUSDT'}={}){
  if(!['/fapi/v1/allOrders','/fapi/v1/allAlgoOrders'].includes(endpoint))
   throw Error('Unsupported history endpoint');
- const earliest=now-days*86400000,unique=new Map();
+ const earliest=startTime??now-days*86400000,unique=new Map();
+ if(!Number.isSafeInteger(earliest)||!Number.isSafeInteger(now)||now<earliest)
+  throw Error('Invalid Binance order history window');
  let calls=0;
  async function scan(start,end){
   if(++calls>maxCalls)throw Error(endpoint+' exceeded bounded history request budget');
@@ -42,20 +44,20 @@ export async function fetchWindowedOrderHistory(api,endpoint,{now=Date.now(),day
  }
  return {rows:[...unique.values()],calls,startAt:earliest,checkedAt:now};
 }
-export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=null,symbol=ledger.symbol||'BTCUSDT'}={}){
+export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=null,symbol=ledger.symbol||'BTCUSDT',window=null}={}){
  const warnings=[];let discovered=0;
  const add=record=>{if(ledger.register(record))discovered++;};
  let ordinary=[];
  try{
-  ordinary=(await fetchWindowedOrderHistory(api,'/fapi/v1/allOrders',{symbol})).rows;
- }catch(e){warnings.push('Không đồng bộ đủ Entry '+HISTORY_DAYS+' ngày: '+e.message);}
+  ordinary=(await fetchWindowedOrderHistory(api,'/fapi/v1/allOrders',{symbol,...window})).rows;
+ }catch(e){warnings.push('Chưa đồng bộ được lịch sử Entry: '+e.message);}
 
  for(const order of ordinary){
   const id=numericOrder(order?.orderId),client=String(order?.clientOrderId||'');
   const amount=Number(order?.executedQty);
   const hasRealFill=Number.isFinite(amount)&&amount>0&&
    (order?.status==='FILLED'||(order?.type==='LIMIT'&&
-    ['CANCELED','EXPIRED','EXPIRED_IN_MATCH'].includes(order.status)));
+    ['PARTIALLY_FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH'].includes(order.status)));
   if(!id||!ROOT.test(client)||order.symbol!==symbol||
      !['MARKET','LIMIT'].includes(order.type)||order.positionSide!=='BOTH'||!hasRealFill||
      (order.reduceOnly===true||order.reduceOnly==='true')||!['BUY','SELL'].includes(order.side))continue;
@@ -77,9 +79,9 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
  }
  const allAlgos=[];
  try{
-  const found=await fetchWindowedOrderHistory(api,'/fapi/v1/allAlgoOrders',{symbol});
+  const found=await fetchWindowedOrderHistory(api,'/fapi/v1/allAlgoOrders',{symbol,...window});
   allAlgos.push(...found.rows);
- }catch(e){warnings.push('Không đồng bộ đủ Algo SL/TP '+HISTORY_DAYS+' ngày: '+e.message);}
+ }catch(e){warnings.push('Chưa đồng bộ được lịch sử Algo SL/TP: '+e.message);}
  // Checkpoint supplies exact Algo IDs even if allAlgoOrders did not include them.
  const tracked=[checkpoint?.stop,...checkpoint?.tps||[]].filter(x=>x?.id!=null);
  for(const saved of tracked){
@@ -89,6 +91,8 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
    if(algo)allAlgos.push(algo);
   }catch(e){warnings.push('Không xác minh được SL/TP #'+saved.id+': '+e.message);}
  }
+ const registered=new Map(ledger.orders().map(o=>[o.order_id,o]));
+ const ordinaryById=new Map(ordinary.map(o=>[String(o.orderId),o]));
  for(const a of allAlgos){
   const match=ALGO.exec(String(a?.clientAlgoId||''));
   const actual=numericOrder(a?.actualOrderId);
@@ -98,11 +102,13 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
   const stepped=suffix==='SL1'||suffix==='SL2';
   if(stepped&&(a.orderType!=='STOP_MARKET'||!(a.reduceOnly===true||a.reduceOnly==='true')))continue;
   const role=stepped?'SL':suffix;
+  const previous=registered.get(actual);
+  if(previous&&previous.client_id===client&&previous.role===role&&previous.side===a.side)continue;
   const canonicalGroup=checkpoint?.entry?.algoPrefix===group?
     checkpoint.entry.clientPrefix:group;
   // Verify an actual executed child order exists before attributing P&L.
   try{
-   const child=await api.get('/fapi/v1/order',{symbol,orderId:actual});
+   const child=ordinaryById.get(actual)??await api.get('/fapi/v1/order',{symbol,orderId:actual});
    if(child?.symbol!==symbol||String(child.orderId)!==actual||
       child.side!==a.side||(child.positionSide&&child.positionSide!=='BOTH')||
       !['FILLED','PARTIALLY_FILLED'].includes(child.status)||
@@ -111,14 +117,17 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
   }catch(e){warnings.push('Không xác minh được lệnh thực thi SL/TP #'+a.algoId+': '+e.message);}
  }
  // Recovery of a reverse reduceOnly close if the final ACK was never persisted.
- if(ROOT.test(String(intent?.oldClientId||''))&&ROOT.test(String(intent?.closeId||''))){
+ const emergency=['EMERGENCY_CLOSED','EMERGENCY_CLOSE_SENDING'].includes(intent?.phase);
+ const owner=emergency?intent.clientId:intent?.oldClientId;
+ if(ROOT.test(String(owner||''))&&ROOT.test(String(intent?.closeId||''))){
   try{
    const o=await api.get('/fapi/v1/order',{symbol,origClientOrderId:intent.closeId});
    if(o?.symbol===symbol&&o.clientOrderId===intent.closeId&&
      o.status==='FILLED'&&o.type==='MARKET'&&(o.reduceOnly===true||o.reduceOnly==='true')&&
-     numericOrder(o.orderId)){
-    const role=['TP1','TP2','TP3','CLOSE'].includes(intent.role)?intent.role:'REVERSE';
-    add({orderId:String(o.orderId),groupId:intent.oldClientId,
+     numericOrder(o.orderId)&&(!emergency||((!intent.closeOrderId||String(intent.closeOrderId)===String(o.orderId))&&
+      o.positionSide==='BOTH'&&['BUY','SELL'].includes(o.side)&&Number(o.executedQty)===Number(intent.qty)&&Number(intent.qty)>0))){
+    const role=emergency?'CLOSE':(['TP1','TP2','TP3','CLOSE'].includes(intent.role)?intent.role:'REVERSE');
+    add({orderId:String(o.orderId),groupId:owner,
      clientId:intent.closeId,role,side:o.side});
    }
   }catch(e){warnings.push('Không xác minh được lệnh đóng đảo chiều: '+e.message);}
@@ -243,4 +252,90 @@ export async function syncOCCLiveHistory(api,ledger,inputs={}){
  catch(e){found.warnings.push('Không đồng bộ đầy đủ được fill Binance: '+e.message);}
  return {...found,...synced,newFills:synced.newFills+newFillsFull,
   exchangeTradesUpdated,newExchangeFills,accountRequests,report:ledger.report(),incomeUpdated};
+}
+
+const DAY=86400000,PNL_WINDOW=6*DAY;
+// Backfill exchange ownership and executions from oldest to newest, so an
+// algo created in one window can own a fill in a later one. Preserve local
+// executions forever. The exchange only serves recent order / trade history.
+export async function syncOCCPnlHistory(api,ledger,{now=Date.now(),recentOnly=false,archived=false,checkpoint=null,intent=null}={}){
+ const symbol=ledger.symbol,oldest=Math.max(1,now-90*DAY+1);
+ const recent=ledger.historyMeta('occ_pnl_recent_end');
+ const archivedAt=ledger.historyMeta('occ_pnl_archived_at');
+ if(archived&&archivedAt&&archivedAt>=recent)return {archiveComplete:true,skipped:true,newFills:0,checkedAt:recent};
+ let remaining=48,newFills=0;
+ const reader={get(path,params){
+  if(--remaining<0)throw Error('Tạm dừng đối chiếu P&L cho '+symbol+' ở giới hạn lượt đọc');
+  return api.get(path,params);
+ }};
+ async function collect(start,wantedEnd,includeOpen){
+  const key=includeOpen?'occ_pnl_recent_span':'occ_pnl_history_span';
+  const span=ledger.historyMeta(key)||PNL_WINDOW,end=Math.min(wantedEnd,start+span-1);
+  try{
+   const window={startTime:start,now:end,maxCalls:16};
+   const discovery=await discoverOCCOrderIds(reader,ledger,{symbol,window,
+    checkpoint:includeOpen?checkpoint:null,intent:includeOpen?intent:null});
+   const trades=await fetchExchangeTrades7Days(reader,{symbol,startTime:start,now:end,maxCalls:16});
+   newFills+=ledger.ingest(trades.rows);
+   if(discovery.warnings.length)throw Error(discovery.warnings[0]);
+  }catch(e){
+   // Keep the cursor in place and shrink a dense page for the next pass.
+   if(end>start&&/budget|capacity|saturat|giới hạn lượt đọc/i.test(e.message))
+    ledger.markOCCPnlWindow(key,Math.max(1,Math.floor((end-start+1)/2)));
+   throw e;
+  }
+  if(span<PNL_WINDOW)ledger.markOCCPnlWindow(key,Math.min(PNL_WINDOW,2*span));
+  return end;
+ }
+ // A short overlap catches executions that take time to appear. Each
+ // request, including known-order backfill, has explicit Binance time bounds.
+ if(!archived||!recent){
+  const overlap=Math.min(10*60000,Math.floor((ledger.historyMeta('occ_pnl_recent_span')||PNL_WINDOW)/8));
+  const start=Math.max(oldest,now-PNL_WINDOW+1,(recent||0)+1-overlap);
+  const end=await collect(Math.min(start,now),now,true);
+  ledger.markOCCPnlWindow('occ_pnl_recent_end',end);
+  if(recentOnly)return {newFills,checkedAt:end};
+ }
+ const completed=ledger.historyMeta('occ_pnl_history_completed_at');
+ if(completed&&!archived&&now-completed<7*DAY)return {newFills,checkedAt:now};
+ // Refresh the historical sweep weekly to find long-lived conditionals that
+ // filled after their creation window was first scanned.
+ let cursor=ledger.historyMeta('occ_pnl_history_end');
+ if(completed){
+  cursor=oldest-1;
+  ledger.markOCCPnlWindow('occ_pnl_history_end',cursor);
+  ledger.markOCCPnlWindow('occ_pnl_history_completed_at',0);
+ }
+ const start=Math.min(now,Math.max(oldest,(cursor||0)+1));
+ const end=await collect(start,now,false);
+ ledger.markOCCPnlWindow('occ_pnl_history_end',end);
+ if(end===now){
+  ledger.markOCCPnlWindow('occ_pnl_history_completed_at',now);
+  if(archived)ledger.markOCCPnlWindow('occ_pnl_archived_at',now);
+ }
+ return {newFills,checkedAt:now,archiveComplete:archived&&end===now};
+}
+
+// Share the background request budget across all symbols. This worker never
+// holds the execution coordinator; slow history reads cannot queue orders.
+export function createOCCPnlHistoryPoll(portfolio){
+ let running=false,lastSymbol=null;
+ const lastAttempt=new Map();
+ return async()=>{
+  if(running)return;
+  running=true;
+  try{
+   const sessions=portfolio.pnlHistorySessions(),symbols=[...sessions.keys()];
+   const cursor=symbols.indexOf(lastSymbol),now=Date.now();
+   for(let n=0;n<symbols.length;n++){
+    const symbol=symbols[(cursor+1+n)%symbols.length],s=sessions.get(symbol);
+    if((!s.archived&&(!s.api||s.busy||s.connecting||s.historySyncTask))||
+       now-(lastAttempt.get(symbol)||0)<60000)continue;
+    lastSymbol=symbol;lastAttempt.set(symbol,now);
+    const result=await s.refreshOCCPnlHistory({archived:s.archived===true});
+    if(!s.archived||!result?.skipped)break;
+   }
+   for(const symbol of lastAttempt.keys())if(!sessions.has(symbol))lastAttempt.delete(symbol);
+  }finally{running=false;}
+ };
 }
