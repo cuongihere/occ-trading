@@ -319,10 +319,10 @@ test('Missing STOP or unrecognized Binance Algo prevents unsafe adoption and doe
  one.disarm();
  const two=new BrowserFutures({dataDir:dir,transportFactory:()=>fx.api,
   credentialVault:makeVault(dir)});
- await two.connect(creds);
  const before=fx.calls.filter(x=>x.method==='POST'||x.method==='DELETE').length;
  const stopIndex=fx.algo.findIndex(x=>x.orderType==='STOP_MARKET');
  fx.algo.splice(stopIndex,1);
+ await two.connect(creds);
  await assert.rejects(two.arm('CHAP NHAN BTC FUTURES',77000),/SL|STOP/);
  assert.equal(two.snapshot().armed,false);assert.equal(two.snapshot().halted,true);
  assert.equal(fx.calls.filter(x=>x.method==='POST'||x.method==='DELETE').length,before);
@@ -347,7 +347,17 @@ test('After one TP filled, OCC resumes only if remaining active TP amounts equal
  await one.arm('CHAP NHAN BTC FUTURES',77000);await one.signal({side:'LONG',barTime:900000},true);
  one.disarm();
  const firstTp=fx.algo.findIndex(x=>x.clientAlgoId.endsWith('-TP1'));
- fx.algo.splice(firstTp,1);fx.position.qty=.022;
+ const [filledTp]=fx.algo.splice(firstTp,1);
+ fx.position.qty=.022;
+ const get=fx.api.get.bind(fx.api),childId='881';
+ fx.api.get=async(path,p={})=>{
+  if(path==='/fapi/v1/algoOrder'&&String(p.algoId)===String(filledTp.algoId))
+   return {...filledTp,workingType:'CONTRACT_PRICE',closePosition:false,algoStatus:'FINISHED',actualOrderId:childId};
+  if(path==='/fapi/v1/order'&&String(p.orderId)===childId)
+   return {symbol:'BTCUSDT',orderId:childId,side:'SELL',positionSide:'BOTH',type:'MARKET',status:'FILLED',
+    reduceOnly:true,origQty:filledTp.quantity,executedQty:filledTp.quantity,avgPrice:filledTp.triggerPrice};
+  return get(path,p);
+ };
  const two=new BrowserFutures({dataDir:dir,transportFactory:()=>fx.api,credentialVault:makeVault(dir)});
  await two.connect(creds);
  await two.arm('CHAP NHAN BTC FUTURES',77000);
@@ -512,7 +522,7 @@ test('AUTO cannot be enabled with three undersized Binance TP legs; warning incl
  assert.equal(service.snapshot().armed,true);
 });
 
-test('Read-only position breakdown works during HALTED restart and never mutates Binance orders',async t=>{
+test('Read-only position breakdown recognizes a verified position after restart without mutating Binance orders',async t=>{
  const dir=tmp(t),fx=fake();
  const originalGet=fx.api.get.bind(fx.api);
  fx.api.get=async(path,p={})=>{
@@ -536,9 +546,9 @@ test('Read-only position breakdown works during HALTED restart and never mutates
  await afterRestart.connect(creds);
  const breakdown=await afterRestart.positionAnalysis();
  assert.equal(breakdown.status,'open');
- assert.equal(breakdown.halted,true);
+ assert.equal(breakdown.halted,false);assert.equal(afterRestart.armed,false);
  assert.equal(breakdown.ownershipVerified,true);
- assert.ok(breakdown.levels.every(l=>l.origin==='KHỚP_CHECKPOINT'));
+ assert.ok(breakdown.levels.every(l=>l.origin==='BOT_ĐANG_QUẢN_LÝ'));
  assert.equal(fx.calls.filter(x=>x.method==='POST'||x.method==='DELETE').length,mutationCount);
  fx.algo.splice(0,1); // SL disappeared on exchange: just warn, never auto-create it.
  const missingStop=await afterRestart.positionAnalysis();
@@ -578,12 +588,13 @@ test('Restart never cancels SL/TP while BTCUSDT position remains open',async t=>
  await one.arm('CHAP NHAN BTC FUTURES',77000);await one.signal({side:'LONG',barTime:900000},true);
  const two=new BrowserFutures({dataDir:dir,transportFactory:()=>fx.api,credentialVault:makeVault(dir)});
  await two.restoreSavedConnection();
- assert.equal(two.snapshot().halted,true);
+ assert.equal(two.snapshot().halted,false,two.error);assert.equal(two.armed,false);
  assert.equal(fx.position.qty,.032);
  assert.equal(fx.algo.length,4);
  assert.equal(fx.calls.filter(x=>x.method==='DELETE').length,0);
- await assert.rejects(two.checkBinanceAndReconcile(),/còn vị thế/);
- assert.equal(two.snapshot().halted,true);
+ await two.checkBinanceAndReconcile();
+ assert.equal(two.snapshot().halted,false,two.error);assert.equal(two.armed,false);
+ assert.equal(fx.calls.filter(x=>x.method==='DELETE').length,0);
  assert.notEqual(JSON.parse(readFileSync(join(dir,'futures-live-intent.json'),'utf8')).phase,'CLEARED');
  fx.position.qty=0;
  await two.checkBinanceAndReconcile();
@@ -934,7 +945,8 @@ test('When BTC is still open on restart, no Algo may be removed',async t=>{
  await one.arm('CHAP NHAN BTC FUTURES',77000);await one.signal({side:'LONG',barTime:900000},true);
  const two=new BrowserFutures({dataDir:dir,transportFactory:()=>fx.api,credentialVault:makeVault(dir)});
  await two.restoreSavedConnection();
- assert.equal(two.snapshot().halted,true);
+ assert.equal(two.snapshot().armed,false);assert.equal(two.snapshot().halted,false,two.error);
+ assert.equal(two.activeProtection?.entry.orderId,one.activeProtection.entry.orderId);
  assert.equal(fx.algo.length,4);
  assert.equal(fx.calls.filter(x=>x.method==='DELETE').length,0);
 });

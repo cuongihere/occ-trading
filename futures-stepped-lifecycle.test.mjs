@@ -104,13 +104,13 @@ for(const acceptRetry of [true,false])test('After the receive window one exactly
  }
 });
 
-test('Restart requires explicit arm to resume moved SL and manual close removes exactly the remaining group',async t=>{
+test('Restart monitors a verified moved SL before explicit arm and manual close removes exactly the remaining group',async t=>{
  const fx=await moved(t),{s,state,api}=fx;
  const next=new BrowserFutures({dataDir:s.dir,symbol:s.symbol,transportFactory:()=>api,credentialVault:s.vault});
  const start=state.calls.length,group=state.algos.map(a=>String(a.algoId)).sort();
  await next.connect({apiKey:'mock-xau-key',apiSecret:'mock-xau-secret',environment:'production'});
  await next.monitor();
- assert.equal(next.armed,false);assert.equal(next.previousProtection.stop.step,1);
+ assert.equal(next.armed,false);assert.equal(next.activeProtection?.stop.step,1,next.error);
  assert.deepEqual(writes(state,start),[]);
  await next.arm('CHAP NHAN BTC FUTURES',state.marketPrice);
  const id=next.activeProtection.entry.orderId;

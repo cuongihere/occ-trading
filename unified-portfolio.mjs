@@ -228,18 +228,22 @@ export class UnifiedPortfolio{
  async connectPeers(){
   const source=this.btc.api;
   if(!source?.key||!source?.secret)throw Error('Kết nối API Futures trên BTC trước');
+  let firstError;
   for(const peer of this.peers.values()){
-   if(peer.connecting)throw Error(peer.symbol+' đang xác minh kết nối API');
-   if(peer.api&&peer.api.key===source.key&&peer.api.secret===source.secret)continue;
-   // A disconnected restarted LIMIT must be able to reconnect for signed
-   // reconciliation. BrowserFutures.connect verifies the saved credentials
-   // and exact pending order before it releases that connection. An existing
-   // pending session may never switch to another API key.
-   if(peer.armed||peer.busy||(peer.pendingLimit&&peer.api))
-    throw Error(peer.symbol+' chưa thể đổi kết nối API');
-   await peer.connect({apiKey:source.key,apiSecret:source.secret,
-    environment:'production',remember:null});
+   try{
+    if(peer.connecting)throw Error(peer.symbol+' đang xác minh kết nối API');
+    if(peer.api&&peer.api.key===source.key&&peer.api.secret===source.secret)continue;
+    // A disconnected restarted LIMIT must verify its credentials and exact pending order.
+    if(peer.armed||peer.busy||(peer.pendingLimit&&peer.api))
+     throw Error(peer.symbol+' chưa thể đổi kết nối API');
+    await peer.connect({apiKey:source.key,apiSecret:source.secret,
+     environment:'production',remember:null});
+   }catch(error){
+    // A failed connection must not strand open positions on later symbols.
+    firstError??=error;
+   }
   }
+  if(firstError)throw firstError;
  }
  async inspectPeers(except){
   // Only peers with an OCC-owned PROTECTED checkpoint may be present

@@ -1,5 +1,11 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Mở lại app khi còn vị thế OCC
+
+Giữ thư mục `data/` khi cập nhật và kết nối lại đúng tài khoản Binance. Với từng vị thế OCC còn mở, app đối chiếu lệnh vào, chiều, khối lượng còn lại và các SL/TP trên sàn với hồ sơ đã lưu. Khi xác minh thành công, app tự quản lý tiếp vị thế, kể cả khi **AUTO OFF**. Nếu đã bật **Dời SL theo TP** cho giao dịch đó, bot tiếp tục từ mức SL đã xác minh. Khi vị thế đóng, bot dọn các lệnh bảo vệ còn lại của giao dịch.
+
+AUTO vẫn tắt sau khi mở app. Bật AUTO của mã khi muốn bot nhận tín hiệu vào lệnh mới hoặc đảo chiều theo cấu hình. Với lệnh mở tay, hồ sơ bị mất hoặc SL/TP khác dữ liệu đã lưu, app hiển thị trạng thái để bạn kiểm tra. Nếu lần dời SL trước bị gián đoạn, dùng **Đối soát** của đúng mã để kiểm tra kết quả trên Binance.
+
 ## Dời SL theo TP
 
 Trong **Settings** của mã cần dùng, bật **Dời SL theo TP** rồi lưu trước khi bật AUTO. Tùy chọn mặc định tắt. Khi TP1 khớp đủ, bot dời SL của phần vị thế còn lại về giá vào thực tế, làm tròn theo bước giá của mã. Khi TP2 cũng khớp đủ, bot dời SL về giá kích hoạt TP1 ban đầu. LONG và SHORT áp dụng cùng quy tắc theo chiều tương ứng.
@@ -96,7 +102,7 @@ Kiểm tra: `node --test` với API/WebSocket giả lập, gồm TradFi MARKET/L
 - **AUTO Trade** của coin đang chọn chỉ điều khiển mã đó; nút **DỪNG AUTO TẤT CẢ** chỉ ngừng AUTO, vẫn giữ các STOP/TP trên Binance. Các công tắc Binance Square là chức năng **đăng bài**, không liên quan nút AUTO Trade.
 - Mỗi coin có checkpoint và nhật ký lệnh riêng. Khi Binance gửi ACK không rõ, lỗi mạng, thiếu STOP, sai leverage, không đủ lot/notional của TP hoặc có vị thế chưa xác minh: bot khóa, **không gửi lệnh trùng hoặc tự nhận quyền quản lý**. Chỉ tính PnL từng coin từ fill Binance đã xác minh; không trộn ETH với BTC.
 - Một luồng xử lý Entry tuần tự kiểm tra lại ký quỹ Binance trước từng coin. Một coin chỉ có tối đa một vị thế bot; không tự mở chồng lệnh. Đảo chiều vẫn đóng reduceOnly → xác nhận FLAT → dọn SL/TP cũ → MARKET chiều ngược → STOP rồi TP.
-- Sau khi khởi động lại, **tất cả AUTO đều OFF**; có thể bật lại để xác minh/tiếp quản vị thế bot cũ. Nếu còn lệnh không rõ, kiểm tra trực tiếp Binance.
+- Sau khi khởi động lại, **tất cả AUTO đều OFF**. App tự quản lý tiếp từng vị thế OCC đã xác minh. Bật AUTO riêng cho mã khi muốn giao dịch tín hiệu tiếp theo.
 - Dữ liệu BTC cũ vẫn giữ tại `data/futures-*` và `binance-live-stats.sqlite`. Các coin mới ghi `futures-SYMBOL-*`, `binance-SYMBOL-live-stats.sqlite` và `unified-symbols.json`; **không xóa thư mục `data/`** khi cập nhật.
 - Binance Square gồm **BTC giao dịch thật** (chỉ Entry BTCUSDT FILLED đã bảo vệ SL/TP), **List 1** (mã nhập dấu phẩy), **List 2 ALL** (quét toàn bộ USD-M USDT Perpetual hợp lệ); ba nhóm có hạn mức đăng bài riêng. Scanner chỉ đọc nến Binance công khai và gắn nhãn tín hiệu chưa khớp.
 - Khi nâng cấp từ bản đa mã cũ, các checkpoint `multi-*` không tự chuyển sang bộ máy mới. Trước khi sử dụng AUTO, tự kiểm tra tất cả vị thế và SL/TP cũ trực tiếp trên Binance; không dùng hai bản app cùng tài khoản.

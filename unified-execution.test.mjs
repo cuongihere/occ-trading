@@ -18,7 +18,7 @@ function mock(symbol='ETHUSDT'){
    calls.push({method:'GET',path,p});
    if(path==='/fapi/v2/account')return {canTrade:true,assets:[
     {asset:'USDT',availableBalance:'1000',walletBalance:'1000'}
-   ],positions:[{symbol,positionAmt:String(state.qty)}]};
+   ],positions:[{symbol,positionSide:'BOTH',positionAmt:String(state.qty)}]};
    if(path==='/fapi/v1/positionSide/dual')return {dualSidePosition:false};
    if(path==='/fapi/v1/symbolConfig')return [{symbol,marginType:'ISOLATED',leverage:5}];
    if(path==='/fapi/v3/positionRisk')return state.qty?[{
@@ -51,7 +51,7 @@ function mock(symbol='ETHUSDT'){
     const algoId=state.nextAlgo++;
     algos.push({algoId,symbol,side:p.side,positionSide:'BOTH',
      clientAlgoId:p.clientAlgoId,algoStatus:'NEW',orderType:p.type,
-     triggerPrice:p.triggerPrice,closePosition:p.closePosition==='true',
+     triggerPrice:p.triggerPrice,workingType:p.workingType,closePosition:p.closePosition==='true',
      reduceOnly:p.reduceOnly==='true',quantity:p.quantity});
     return {algoId,clientAlgoId:p.clientAlgoId};
    }
@@ -115,7 +115,8 @@ test('ETH persisted protected checkpoint refuses blind resubmission after crash/
  assert.equal(next.halted,true);
  assert.equal(next.canResumeManagedPosition(),true);
  await next.connect({apiKey:'fake-key-123',apiSecret:'fake-secret-123',environment:'production'});
- assert.equal(next.armed,false);
+ assert.equal(next.armed,false);assert.equal(next.halted,false,next.error);
+ assert.equal(next.activeProtection?.entry.symbol,'ETHUSDT');
  await next.arm('CHAP NHAN BTC FUTURES',100);
  assert.equal(next.armed,true);
  assert.equal(next.activeProtection?.entry?.symbol,'ETHUSDT');

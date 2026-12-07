@@ -123,6 +123,25 @@ async function verifiedFill(s,owned,leg){
  if(order.status!=='FILLED'||!equal(order.executedQty,leg.qty)||!positive(order.avgPrice))return null;
  return String(orderId);
 }
+// A missing TP can also mean a manual cancellation. A restarted monitor
+// may account for that reduction only after verifying its actual child fill.
+export async function verifyOfflineTakeProfits(s,openIds){
+ const owned=loadOwned(s),used=new Set();
+ const tps=[...owned.legs.values()].filter(leg=>leg.role!=='SL');
+ const recordedQty=tps.reduce((sum,leg)=>sum+Number(leg.qty),0);
+ const tolerance=s.filters.stepSize*1e-6;
+ // Older bot-requested manual exits durably removed the corresponding TP
+ // from the checkpoint. Such records no longer contain all three TP sizes.
+ if(recordedQty>Number(owned.e.qty)+tolerance||
+    (tps.length===3&&Math.abs(recordedQty-Number(owned.e.qty))>tolerance))
+  throw Error(s.symbol+' · Khối lượng TP đã lưu khác lệnh vào OCC');
+ for(const leg of tps){
+  if(openIds.has(String(leg.id)))continue;
+  const child=await verifiedFill(s,owned,leg);
+  if(!child||used.has(child))throw Error(s.symbol+' · Chưa xác minh được lệnh '+leg.role+' đã khớp đủ trên Binance');
+  used.add(child);
+ }
+}
 async function milestone(s,owned,view){
  const fills=new Set(),used=new Set(),byRole=new Map();
  let filledQty=0;

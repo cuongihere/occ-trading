@@ -1,15 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
+import {basename,join} from 'node:path';
 import {BrowserFutures} from './futures-browser-service.mjs';
 import {FuturesTransport} from './futures-transport.mjs';
 import {UnifiedPortfolio} from './unified-portfolio.mjs';
 import {setup} from './test-support/xau-exchange.mjs';
+import {steppedTrade} from './test-support/step-stop-exchange.mjs';
 
 const near='NEARUSDT',gold='XAUUSDT';
 const readJson=path=>JSON.parse(readFileSync(path,'utf8'));
 const mutations=calls=>calls.filter(({method})=>method==='POST'||method==='DELETE');
+
+for(const offlinePeer of [false,true])test('Restart manages two protected OCC symbols with AUTO off and a separate manual position'+
+ (offlinePeer?', even if the first peer cannot reconnect':''),async t=>{
+ const xau=await steppedTrade(t,{symbol:gold}),other=await steppedTrade(t,{symbol:near,side:'SHORT'});
+ const fixtures=[xau,other],dataDir=xau.s.dir;
+ for(const path of [other.s.path,other.s.protectionPath,other.s.intentPath])
+  copyFileSync(path,join(dataDir,basename(path)));
+ const symbols=offlinePeer?['ETHUSDT',gold,near]:[gold,near];
+ writeFileSync(join(dataDir,'unified-symbols.json'),JSON.stringify({symbols:symbols.map(symbol=>({symbol}))}));
+ const btc=new BrowserFutures({dataDir,credentialVault:xau.s.vault});
+ btc.api={key:xau.api.key,secret:xau.api.secret};
+ const portfolio=new UnifiedPortfolio({dataDir,btc});
+ const callsFrom=new Map();
+ for(const fx of fixtures){
+  const get=fx.api.get.bind(fx.api);
+  fx.api.get=async(path,params)=>{
+   const value=await get(path,params);
+   if(path!=='/fapi/v2/account')return value;
+   const positions=fixtures.map(({s,state})=>({symbol:s.symbol,positionSide:'BOTH',positionAmt:String(state.qty)}));
+   positions.push({symbol:'SOLUSDT',positionSide:'BOTH',positionAmt:'12'});
+   return {...value,positions};
+  };
+  portfolio.get(fx.s.symbol).transportFactory=()=>fx.api;
+  callsFrom.set(fx,fx.state.calls.length);
+ }
+ if(offlinePeer){
+  portfolio.get('ETHUSDT').transportFactory=()=>({async syncClock(){throw Error('ETH connection interrupted');},close(){}});
+  await assert.rejects(portfolio.connectPeers(),/ETH connection interrupted/);
+  assert.equal(portfolio.get('ETHUSDT').api,null);
+ }else await portfolio.connectPeers();
+ for(const fx of fixtures){
+  const restored=portfolio.get(fx.s.symbol);
+  assert.equal(restored.activeProtection?.entry.orderId,fx.s.activeProtection.entry.orderId,restored.error);
+  assert.equal(restored.halted,false);assert.equal(restored.armed,false);
+  assert.deepEqual(mutations(fx.state.calls.slice(callsFrom.get(fx))),[]);
+ }
+ xau.fillLeg('TP1');
+ await portfolio.monitor();
+ assert.equal(portfolio.get(gold).activeProtection.stop.step,1);
+ assert.deepEqual(mutations(xau.state.calls.slice(callsFrom.get(xau))).map(c=>[c.method,c.p.symbol]),
+  [['POST',gold],['DELETE',gold]]);
+ assert.deepEqual(mutations(other.state.calls.slice(callsFrom.get(other))),[]);
+ assert.ok(fixtures.every(fx=>!portfolio.get(fx.s.symbol).armed));
+});
 
 // Simulate a restart between writing the PROTECTED checkpoint and its separate
 // PROTECTED intent. Both records and the original signed LIMIT come from the

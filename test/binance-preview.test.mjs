@@ -220,6 +220,40 @@ async function dashboardHarness(){
  return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll,positions,refreshPosition};
 }
 
+test('Dashboard shows per-symbol SL/TP management with AUTO off only for a live, attached OCC position',async()=>{
+ const {el,rows,btc,pick,card,requests,refreshBtc,poll,tick}=await dashboardHarness();
+ const checkpoint={entry:{orderId:101},stop:{id:201},tps:[{id:301}]};
+ for(const session of [btc,rows[0],rows[1]]){
+  Object.assign(session,{protectedPosition:checkpoint,canResumeManaged:true,recoveryStatus:'monitoring',
+   armed:false,halted:false,error:null});
+ }
+ await refreshBtc();await poll();
+ assert.match(el('botState').textContent,/QUẢN LÝ SL\/TP · AUTO OFF/);
+ assert.match(card('BTCUSDT').children[1].textContent,/quản lý SL\/TP/);
+ assert.equal(card('BTCUSDT').children[2].children[1].textContent,'AUTO OFF');
+ pick('XAUUSDT');await tick();
+ assert.match(el('altBotStatus').textContent,/quản lý SL\/TP · AUTO OFF/);
+ assert.match(card('XAUUSDT').children[1].textContent,/quản lý SL\/TP/);
+ assert.doesNotMatch(card('NEARUSDT').children[1].textContent,/quản lý/);
+ assert.equal(requests.length,0);
+ const work=el('altReconcile').click();
+ requests[0].resolve({ok:true,result:{...rows[1],lastRecoveryCheck:123456789}});
+ await work;
+ assert.match(el('reconcileStatus').textContent,/Đã đối soát XAUUSDT.*Đang quản lý SL\/TP/);
+ // A saved checkpoint hint or observed account position alone cannot bypass a failed verification.
+ Object.assign(rows[1],{halted:true,protectedPosition:null,canResumeManaged:true});
+ Object.assign(btc,{halted:true,protectedPosition:null});await refreshBtc();await poll();
+ assert.match(el('botState').textContent,/KHÓA AN TOÀN/);
+ assert.equal(el('enabled').disabled,true);
+ assert.equal(card('XAUUSDT').children[2].children[1].disabled,true);
+ assert.doesNotMatch(el('altBotStatus').textContent,/quản lý SL\/TP/);
+ assert.doesNotMatch(el('reconcileStatus').textContent,/Đang quản lý SL\/TP/);
+ Object.assign(rows[1],{halted:false,protectedPosition:null,account:{positionQty:1}});
+ await poll();
+ assert.doesNotMatch(card('XAUUSDT').children[1].textContent,/quản lý SL\/TP/);
+ assert.doesNotMatch(el('altBotStatus').textContent,/quản lý SL\/TP/);
+});
+
 test('Stepped-stop settings read and save the selected symbol from its own settings control',async()=>{
  const {el,rows,btc,pick,card,requests,refreshBtc,poll,tick}=await dashboardHarness();
  for(const row of rows)row.config={...defaultLiveConfig};

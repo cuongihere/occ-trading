@@ -1139,7 +1139,7 @@ body.coinAlt #altAutoControl{display:none!important}
 <dialog id="botActivityDialog" class="coinDialog botActivityDialog">
  <div class="auditHeader"><h2>Nhật ký hoạt động bot · Live</h2><button type="button" id="closeBotActivity">Đóng</button></div>
  <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
- <p class="small" id="auditStatus" role="status">Tín hiệu live từ WebSocket nến đóng M15. AUTO OFF vẫn theo dõi, không gửi lệnh. L/S lịch sử trên chart chỉ để tham chiếu.</p>
+ <p class="small" id="auditStatus" role="status">Tín hiệu live từ WebSocket nến đóng M15. AUTO OFF vẫn ghi nhận tín hiệu và dừng mở vị thế mới. L/S lịch sử trên chart chỉ để tham chiếu.</p>
  <div class="auditScroll"><table><thead><tr><th>Thời gian VN</th><th>Mã</th><th>Sự kiện</th><th>Chi tiết / lý do</th><th>Order / Signal ID</th></tr></thead><tbody id="auditRows"></tbody></table></div>
 </dialog>
 <dialog id="coinSettingsDialog" class="coinDialog">
@@ -1431,11 +1431,14 @@ $('enabled').onchange=async()=>{
  }catch(e){$('apiError').textContent=e.message;}
  finally{autoBusy=false;await refreshLive();}
 };
+function managesProtectionOnly(s){
+ return !!(s?.connected&&!s.armed&&!s.halted&&!s.pendingLimit&&s.protectedPosition?.entry&&s.protectedPosition.stop);
+}
 async function refreshLive(){
  try{
   const r=await fetch('/api/binance/live-status',{cache:'no-store'});
   if(!r.ok)throw Error('HTTP '+r.status);
-  const s=await r.json(),a=s.account||null;
+  const s=await r.json(),a=s.account||null,protectionOnly=managesProtectionOnly(s);
    incomeLastCheckedAt=s.lastIncomeSync||null;incomeIsConnected=!!s.connected;
    renderBinanceIncomeKpi();
   if(!setupLoaded&&s.config){applyConfig(s.config);setupLoaded=true;scheduleSizingValidation();if(s.connected)$('credentialEditor').open=false;}
@@ -1461,8 +1464,8 @@ async function refreshLive(){
   const desiredLeverage=Number(s.config?.leverage);
   const leverageMismatch=!!a&&Number.isInteger(desiredLeverage)&&Number(a.leverage)!==desiredLeverage;
 // OFF remains available even when the exchange is disconnected or safety-halted.
-$('enabled').disabled=autoBusy||(!s.armed&&(!s.connected||leverageMismatch||(!s.canResumeManaged&&(s.halted||sizingStatus!=='valid'))));
-$('autoLabel').textContent=!s.armed&&s.canResumeManaged?'AUTO OFF · VỊ THẾ OCC':
+$('enabled').disabled=autoBusy||(!s.armed&&(!s.connected||s.halted||s.pendingLimit||leverageMismatch||(!s.canResumeManaged&&sizingStatus!=='valid')));
+$('autoLabel').textContent=protectionOnly?'AUTO OFF · QUẢN LÝ SL/TP':
  s.halted?(s.armed?'AUTO ON · KHÓA AN TOÀN':'HALTED'):
  s.armed&&s.observeExistingOnly?
   (s.config?.reverseOnSignal?'AUTO ON · ĐẢO OCC MARKET':'AUTO ON · GIÁM SÁT OCC'):
@@ -1491,7 +1494,7 @@ $('autoLabel').textContent=!s.armed&&s.canResumeManaged?'AUTO OFF · VỊ THẾ 
    !leverageMismatch||a.positionBTC!==0||a.openOrders>0||a.openAlgos>0;
   $('openOrderCount').textContent=a?String(a.openOrders):'—';
   $('openAlgoCount').textContent=a?String(a.openAlgos):'—';
-$('botState').textContent=!s.armed&&s.canResumeManaged?'VỊ THẾ OCC · CHỜ BẬT GIÁM SÁT':
+$('botState').textContent=protectionOnly?'ĐANG QUẢN LÝ SL/TP · AUTO OFF':
  s.halted?'KHÓA AN TOÀN · KHÔNG ĐẶT LỆNH':
  s.armed&&s.observeExistingOnly?
   (s.config?.reverseOnSignal?'THEO DÕI OCC · ĐẢO MARKET KHI CÓ TÍN HIỆU NGƯỢC':'GIÁM SÁT VỊ THẾ OCC · CHỜ FLAT'):s.armed?(s.marketHealthy?'Đang chạy':'Chờ Binance đồng bộ'):'Tạm dừng';
@@ -1509,7 +1512,7 @@ const rev=s.lastReversal;
   $('reverseState').style.color=rev.stage==='PROTECTED'?'#64e3ac':
    rev.stage==='FAILED'?'#ff7681':'#ffd489';
  }else $('reverseState').textContent='';
- $('autoHint').textContent=!s.armed&&s.canResumeManaged?'AUTO OFF · có thể bật giám sát vị thế OCC hiện tại sau khi app kiểm tra Entry, STOP và các TP trực tiếp từ Binance.':
+ $('autoHint').textContent=protectionOnly?'Bot đang quản lý SL/TP của vị thế OCC hiện tại. Bật AUTO để cho phép mở lệnh mới và đảo chiều theo cấu hình.':
  s.halted?'Auto đang khóa lệnh do trạng thái Binance chưa chắc chắn; kiểm tra và đối soát trước khi bật.':
  s.armed&&s.observeExistingOnly?
   (s.config?.reverseOnSignal?
@@ -1517,7 +1520,6 @@ const rev=s.lastReversal;
    'Đang theo dõi vị thế OCC đã xác minh, đảo chiều OFF; sau khi Binance FLAT và sạch SL/TP mới xét tín hiệu M15.'):
  s.armed?(s.marketHealthy?'Bot có thể mở lệnh BTCUSDT theo tín hiệu OCC.':'Auto vẫn ON, tạm ngừng lệnh mới đến khi dữ liệu giá Binance khỏe và nến được đồng bộ lại.'):
    leverageMismatch?'Đòn bẩy sàn '+a.leverage+'x khác cấu hình '+desiredLeverage+'x. Cần áp dụng trước khi bật Auto.':
-   s.canResumeManaged?'Auto OFF · có thể bật để theo dõi vị thế OCC cũ nếu Binance xác minh đủ Entry và SL/TP.':
    'Auto OFF, không mở lệnh mới.';
   // Allow a manual API reconnect with the Windows DPAPI key even if startup failed.
   repairConnected=!!s.connected;
@@ -2038,8 +2040,9 @@ const unifiedUI=(()=>{
   if(pending||state?.recoveryStatus==='checking')feedback='Đang đối soát '+selected+' với Binance…';
   else if(last?.failed)feedback=last.text;
   else if(state?.error)feedback=selected+' · '+state.error;
+  else if(last?.monitoring&&managesProtectionOnly(state))feedback=last.text;
   else if(clean&&!state.halted&&!state.armed&&!state.pendingLimit){
-   if(last)feedback=last.text;
+   if(last&&!last.monitoring)feedback=last.text;
    else if(state?.recoveryStatus==='recovered'&&state.lastRecoveryCheck)
     feedback='Đã đối soát '+selected+' lúc '+vn(state.lastRecoveryCheck)+'.';
   }
@@ -2089,11 +2092,13 @@ const unifiedUI=(()=>{
   pendingReconcile.add(symbol);reconcileMessages.delete(symbol);renderReconcile();
   try{
    const {result}=await control('reconcile',{symbol});
-   if(result?.symbol!==symbol||result.recoveryStatus!=='recovered'||result.halted||result.armed)
+   const monitoring=result?.recoveryStatus==='monitoring'&&managesProtectionOnly(result);
+   if(result?.symbol!==symbol||result.halted||result.armed||(!monitoring&&result.recoveryStatus!=='recovered'))
     throw Error('Chưa xác nhận được kết quả đối soát cho '+symbol);
    const flat=result.account?.positionBTC===0&&result.account?.openOrders===0&&result.account?.openAlgos===0;
-   const text='Đã đối soát '+symbol+' lúc '+vn(result.lastRecoveryCheck||Date.now())+(flat?' · FLAT, sạch lệnh.':'.');
-   reconcileMessages.set(symbol,{text});
+   const text='Đã đối soát '+symbol+' lúc '+vn(result.lastRecoveryCheck||Date.now())+
+    (monitoring?' · Đang quản lý SL/TP, AUTO OFF.':flat?' · FLAT, sạch lệnh.':'.');
+   reconcileMessages.set(symbol,{text,monitoring});
   }catch(e){reconcileMessages.set(symbol,{failed:true,text:'Chưa đối soát được '+symbol+' · '+e.message});}
   finally{
    try{await refresh();if(selected===symbol)await (symbol==='BTCUSDT'?refreshLive():readSelected());}
@@ -2136,7 +2141,7 @@ const unifiedUI=(()=>{
   // Keep buttons mounted across unchanged one-second status updates.
   const signature=JSON.stringify([selected,[...pendingAuto].sort(),model.rows.map(row=>[
    row.symbol,row.armed,row.busy,row.connected,row.halted,!!row.pendingLimit,row.error,
-   row.config?.reverseOnSignal,row.market?.state,row.market?.ready,row.lastSignal
+   row.config?.reverseOnSignal,row.market?.state,row.market?.ready,row.lastSignal,managesProtectionOnly(row)
   ])]);
   if(signature!==watchSignature){
    watchSignature=signature;
@@ -2157,7 +2162,10 @@ const unifiedUI=(()=>{
    const reason=autoBlockReason(row);
    auto.title=reason||(row.armed?'Tắt':'Bật')+' AUTO '+row.symbol;
    auto.disabled=Boolean(reason);
-   if(reason){market.textContent=reason;market.className='watchMarket';}
+   if(managesProtectionOnly(row)){
+    market.textContent='Đang quản lý SL/TP';
+    market.title=reason||'Bot theo dõi vị thế OCC, AUTO mở lệnh mới đang tắt';
+   }else if(reason){market.textContent=reason;market.className='watchMarket';}
    auto.onclick=()=>toggleAuto(row.symbol,!row.armed);
    actions.append(settings,auto);card.append(btn,market,actions);
    if(row.lastSignal){
@@ -2184,7 +2192,8 @@ const unifiedUI=(()=>{
   el('altAutoLabel').textContent=selected+' · '+(row.halted?(row.armed?'AUTO ON · KHÓA AN TOÀN':'AUTO KHÓA'):row.armed?'AUTO ON':'AUTO OFF');
   el('altAutoControl').className='auto altOnly'+(row.armed?' on':'')+(row.halted?' halted':'');
   const reason=autoBlockReason(row);
-  el('altBotStatus').textContent=reason||(row.halted?'KHÓA AN TOÀN':row.armed?'AUTO ON':'AUTO OFF');
+  el('altBotStatus').textContent=managesProtectionOnly(row)?'Đang quản lý SL/TP · AUTO OFF':
+   reason||(row.halted?'KHÓA AN TOÀN':row.armed?'AUTO ON':'AUTO OFF');
   el('altAutoToggle').disabled=Boolean(reason);
   el('altAutoControl').title=reason||(row.armed?'Tắt':'Bật')+' AUTO '+selected;
   el('altPositionTitle').textContent='Lệnh đang chạy · '+selected;
@@ -2400,7 +2409,7 @@ const unifiedUI=(()=>{
     else if(/PROTECTED|FILLED/.test(e.type))tr.children[2].className='auditOk';
     list.append(tr);
    }
-   by('auditStatus').textContent=(rows.length?rows.length+' sự kiện':'Chưa có sự kiện phù hợp')+' · tối đa 500 gần nhất · Tín hiệu live từ nến đóng M15; AUTO OFF vẫn theo dõi, không gửi lệnh. '+(data.warnings||[]).join(' · ');
+   by('auditStatus').textContent=(rows.length?rows.length+' sự kiện':'Chưa có sự kiện phù hợp')+' · tối đa 500 gần nhất · Tín hiệu live từ nến đóng M15; AUTO OFF vẫn ghi nhận tín hiệu và dừng mở vị thế mới. '+(data.warnings||[]).join(' · ');
   }catch(e){by('auditStatus').textContent=e.message;}finally{busy=false;}
  }
  by('openBotActivity').onclick=()=>{dialog.showModal();load();};by('closeBotActivity').onclick=()=>dialog.close();
