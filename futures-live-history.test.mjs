@@ -62,7 +62,7 @@ test('Full real OCC Entry and STOP history is backfilled from Binance and durabl
  ledger.close();
 });
 for(const suffix of ['SL1','SL2'])test('Verified '+suffix+' exit backfills as SL after checkpoint cleanup',async t=>{
- const ledger=new LiveStatsLedger(pathFor(t));t.after(()=>ledger.close());
+ const ledger=new LiveStatsLedger(pathFor(t));
  const api=reader(),get=api.get.bind(api);
  api.get=async(path,params)=>{
   const rows=await get(path,params);
@@ -70,10 +70,14 @@ for(const suffix of ['SL1','SL2'])test('Verified '+suffix+' exit backfills as SL
    return rows.map(row=>({...row,clientAlgoId:prefix+'-'+suffix,reduceOnly:true}));
   return rows;
  };
- const {report}=await syncOCCLiveHistory(api,ledger);
- assert.equal(report.summary.closed,1);
- assert.deepEqual(report.positions[0].exitReasons,['SL']);
- assert.equal(ledger.orders().find(row=>row.order_id==='202').client_id,prefix+'-'+suffix);
+ try {
+  const {report}=await syncOCCLiveHistory(api,ledger);
+  assert.equal(report.summary.closed,1);
+  assert.deepEqual(report.positions[0].exitReasons,['SL']);
+  assert.equal(ledger.orders().find(row=>row.order_id==='202').client_id,prefix+'-'+suffix);
+ } finally {
+  ledger.close();
+ }
 });
 test('Unknown manual orders never appear in OCC stats',async t=>{
  const ledger=new LiveStatsLedger(pathFor(t));
