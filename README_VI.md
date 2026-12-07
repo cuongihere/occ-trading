@@ -117,15 +117,15 @@ Kiểm tra: `node --test` với API/WebSocket giả lập, gồm TradFi MARKET/L
 
 1. Tải artifact Windows x64 từ [GitHub Actions](https://github.com/cuongihere/occ-trading/actions/workflows/windows-portable.yml) sau khi build PASS.
 2. Giải nén hai lớp ZIP, giữ lại toàn bộ thư mục `data/` cũ.
-3. Nhấp đúp `START_WINDOWS.vbs` để chạy ẩn CMD. Giao diện tự mở khi server sẵn sàng. Bạn cũng có thể vào `http://127.0.0.1:8080/binance`.
+3. Nhấp đúp `START_WINDOWS.vbs` để chạy ẩn CMD. Khi server sẵn sàng, OCC mở trong trình duyệt mặc định của Windows. Nếu bạn đã chọn Cốc Cốc làm mặc định, dashboard sẽ mở trong Cốc Cốc. Bạn cũng có thể mở `http://127.0.0.1:8080/binance` ngay trong tab đang dùng.
 4. Kết nối API Binance Futures; AUTO mặc định OFF. Chỉ bật khi nắm rõ
    cấu hình giao dịch, SL/TP và rủi ro.
 
 ### Cập nhật code và tắt app
 
-- **Cập nhật code** — Chép các tệp code mới vào đúng thư mục OCC đang chạy, giữ thư mục `data/`, rồi chọn **Hệ thống → Khởi động lại server**. Cửa sổ hiện tại tự tải lại khi server mới sẵn sàng. Từng mã bắt đầu với AUTO OFF. App tiếp tục quản lý vị thế OCC sau khi đối soát được với Binance.
-- **Tắt hẳn** — Chọn **Hệ thống → Tắt app**, rồi xác nhận. App chờ thao tác đang xử lý kết thúc, dừng server và đóng cửa sổ OCC do launcher quản lý. Nếu mở bằng tab trình duyệt thông thường và tab vẫn còn, bạn có thể tự đóng tab sau thông báo. Khi server đã dừng, bot cũng dừng theo dõi tín hiệu và dời SL.
-- **Nâng cấp từ bản còn cửa sổ CMD**, hoặc cần thay `runtime\node.exe` hay trình khởi chạy — Dừng bản cũ trước khi chép bản mới, sau đó mở `START_WINDOWS.vbs`.
+- **Cập nhật code** — Chép các tệp code mới vào đúng thư mục OCC đang chạy, giữ thư mục `data/`, rồi chọn **Hệ thống → Khởi động lại server**. Tab OCC hiện tại tự tải lại khi server mới sẵn sàng. Từng mã bắt đầu với AUTO OFF. App tiếp tục quản lý vị thế OCC sau khi đối soát được với Binance.
+- **Tắt hẳn** — Chọn **Hệ thống → Tắt app**, rồi xác nhận. App chờ thao tác đang xử lý kết thúc và dừng server. Tab OCC tự đóng nếu trình duyệt cho phép. Nếu thấy thông báo có thể đóng tab, bạn bấm dấu × của tab OCC. Khi server đã dừng, bot cũng dừng theo dõi tín hiệu và dời SL.
+- **Chuyển từ bản tự mở Edge** — Chọn **Hệ thống → Tắt app**, thay `RUN_WINDOWS.ps1` trong thư mục OCC bằng tệp mới rồi mở lại `START_WINDOWS.vbs`. Thao tác này nạp trình khởi chạy mới. Nếu dùng bản cũ còn cửa sổ CMD, nhấn `Ctrl+C` ở cửa sổ đó để dừng trước khi cập nhật.
 
 ## Tự đăng Binance Square: BTC thật, List 1, ALL
 

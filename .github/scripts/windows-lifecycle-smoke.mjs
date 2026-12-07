@@ -58,15 +58,13 @@ function portReleased() {
     probe.listen(port, '127.0.0.1', () => probe.close(() => resolveProbe(true)));
   });
 }
-async function ownedBrowserPids() {
-  const script = `$ErrorActionPreference = 'Stop'
-    Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe' OR Name='browser.exe'" |
-      Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:OCC_SMOKE_PROFILE) -and
-        $_.CommandLine.Contains($env:OCC_SMOKE_APP) -and -not $_.CommandLine.Contains('--type=') } |
-      ForEach-Object { $_.ProcessId }`;
-  const {stdout} = await run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    {env:{...process.env, OCC_SMOKE_PROFILE:join(data, 'app-browser-profile'), OCC_SMOKE_APP:'--app=' + base + '/binance'}});
-  return stdout.trim() ? stdout.trim().split(/\s+/).map(Number) : [];
+// The supervisor logs this only after Windows accepts the URL through its HTTP association.
+// This remains deterministic if the OS hands the URL to an already running browser.
+const launcherLog = join(data, 'logs', 'launcher.log');
+function browserDispatches() {
+  if (!existsSync(launcherLog)) return 0;
+  const success = 'Opened ' + base + '/binance in the default browser.';
+  return readFileSync(launcherLog, 'utf8').split(/\r?\n/).filter(line => line.endsWith(success)).length;
 }
 
 try {
@@ -75,11 +73,12 @@ try {
     const result = await status();
     return result.app === 'occ-futures' && result.state === 'running' && result;
   });
-  const originalBrowser = await until('Launcher did not open its dedicated app window', async () => {
-    const pids = await ownedBrowserPids();
-    return pids.length === 1 && pids;
-  });
-  await launch(); // A second double-click must use the same running instance.
+  await until('Windows did not accept the dashboard URL', () => browserDispatches() === 1);
+  // Once the initial double-click debounce expires, the launcher can reopen a closed tab.
+  await delay(5100);
+  await launch();
+  await until('An explicit relaunch did not reopen the dashboard', () => browserDispatches() === 2);
+  assert.equal((await status()).instanceId, first.instanceId);
   const before = '<!-- OCC portable CI updated dashboard -->';
   assert.ok(!(await (await get('/binance')).text()).includes(before));
   appendFileSync(join(app, 'BINANCE_UI_PREVIEW.html'), before);
@@ -89,23 +88,25 @@ try {
     return result.app === first.app && result.instanceId !== first.instanceId && result.state === 'running' && result;
   });
   assert.notEqual(next.token, first.token);
-  assert.deepEqual(await ownedBrowserPids(), originalBrowser, 'Restart must keep the OCC window');
   assert.ok((await (await get('/binance')).text()).includes(before), 'Restart must load updated files');
   assert.equal((await (await get('/api/binance/live-status')).json()).armed, false);
   assert.equal((await control('stop', first.token)).ok, false, 'An old tab cannot stop the replacement');
   assert.equal((await control('stop', next.token)).status, 202);
   await until('Server kept its port after Stop', portReleased);
-  await until('The launcher left the OCC browser open', async () => (await ownedBrowserPids()).length === 0);
   await until('Server process survived Stop', () => boots().every(pid => {
     try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
   }));
+  await until('Supervisor did not observe the clean stop', () =>
+    readFileSync(launcherLog, 'utf8').includes('Server exited with code 0'));
+  assert.equal(browserDispatches(), 2, 'Restart and Stop must not open another browser tab');
+  assert.ok(!existsSync(join(data, 'app-browser-profile')), 'The launcher must use the normal browser profile');
   const processes = boots();
   assert.equal(processes.length, 2, 'Exactly one Node process per generation');
   assert.equal(new Set(processes).size, 2);
   assert.equal(readFileSync(join(data, 'keep.txt'), 'utf8'), 'installation data');
   const lock = new DatabaseSync(join(data, 'runner-lock.sqlite'));
   try { lock.exec('BEGIN EXCLUSIVE; ROLLBACK'); } finally { lock.close(); }
-  console.log('Hidden VBS launch, repeated launch, retained OCC window, same-port code reload, AUTO OFF, stale-tab rejection, server and browser exit, and SQLite release passed.');
+  console.log('Hidden VBS launch, Windows default HTTP handler, explicit reopen, same-port reload without another browser launch, AUTO OFF, stale-tab rejection, server stop and SQLite release passed.');
 } catch (error) {
   for (const name of ['launcher.log', 'server-errors.log', 'bootstrap.log']) {
     const log = join(data, 'logs', name);

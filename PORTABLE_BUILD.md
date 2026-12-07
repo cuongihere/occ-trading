@@ -2,7 +2,7 @@
 
 ## Tải gói có runtime sẵn
 
-Lấy artifact từ một lần build Windows thành công. Giải nén ZIP của Actions rồi giải nén `OCC_Portable_Windows_x64.zip`. Trong thư mục `OCC_Portable`, nhấp đúp `START_WINDOWS.vbs` để mở dashboard và chạy server ở chế độ ẩn. Gói portable chứa sẵn runtime. Nếu tải mã nguồn qua **Code → Download ZIP**, launcher sẽ tải runtime trong lần chạy đầu. [GitHub Actions](https://github.com/cuongihere/occ-trading/actions/workflows/windows-portable.yml)
+Lấy artifact từ một lần build Windows thành công. Giải nén ZIP của Actions rồi giải nén `OCC_Portable_Windows_x64.zip`. Trong thư mục `OCC_Portable`, nhấp đúp `START_WINDOWS.vbs` để mở dashboard trong trình duyệt mặc định của Windows và chạy server ở chế độ ẩn. Gói portable chứa sẵn runtime. Nếu tải mã nguồn qua **Code → Download ZIP**, launcher sẽ tải runtime trong lần chạy đầu. [GitHub Actions](https://github.com/cuongihere/occ-trading/actions/workflows/windows-portable.yml)
 
 ## Tự build trên Windows
 

@@ -3,10 +3,7 @@ $ErrorActionPreference = 'Stop'
 $headless = $env:OCC_NO_BROWSER -eq '1'
 $env:DATA_DIR = Join-Path $PSScriptRoot 'data'
 $logDir = Join-Path $env:DATA_DIR 'logs'
-$ownedBrowser = $null
-$browserPath = $null
-$lastBrowserLaunch = [DateTime]::MinValue
-$profileArg = '--user-data-dir="' + (Join-Path $env:DATA_DIR 'app-browser-profile') + '"'
+$lastBrowserOpen = $null
 $exitStatus = 0
 $ownsMutex = $false
 
@@ -21,66 +18,16 @@ function Test-DashboardReady {
     } catch { return $false }
 }
 
-function Find-BrowserPath {
-    foreach ($installDir in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
-        if (-not $installDir) { continue }
-        foreach ($exe in @('Microsoft\Edge\Application\msedge.exe', 'Google\Chrome\Application\chrome.exe', 'CocCoc\Browser\Application\browser.exe')) {
-            $candidate = Join-Path $installDir $exe
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-        }
-    }
-}
-
-function Get-OwnedBrowser {
-    if ($ownedBrowser -and -not $ownedBrowser.HasExited) { return $ownedBrowser }
-    # Chromium can hand its launch to a surviving OCC profile process. Its exact
-    # executable, profile and app URL distinguish it from an ordinary browser.
-    if (-not $browserPath) { return }
-    $exeName = [IO.Path]::GetFileName($browserPath)
-    $entries = Get-CimInstance Win32_Process -Filter "Name='$exeName'" -ErrorAction SilentlyContinue
-    foreach ($entry in $entries) {
-        if ($entry.ExecutablePath -eq $browserPath -and $entry.CommandLine -and
-            $entry.CommandLine.Contains($profileArg) -and $entry.CommandLine.Contains("--app=$appUrl") -and
-            -not $entry.CommandLine.Contains('--type=')) {
-            return Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
-        }
-    }
-}
-
 function Open-Dashboard {
     if ($headless) { return }
+    # Coalesce a double-click while Windows is opening the first tab.
+    if ($lastBrowserOpen -and $lastBrowserOpen.Elapsed.TotalSeconds -lt 5) { return }
     try {
-        if ($browserPath) {
-            $existing = Get-OwnedBrowser
-            if ($existing) {
-                $existing.Refresh()
-                if ($existing.MainWindowHandle -ne 0) {
-                    [void](New-Object -ComObject WScript.Shell).AppActivate($existing.Id)
-                    return
-                }
-                # A repeated double-click may arrive before Chromium creates the first window.
-                if (([DateTime]::UtcNow - $lastBrowserLaunch).TotalSeconds -lt 5) { return }
-            }
-            $argsLine = "$profileArg --app=$appUrl --no-first-run --no-default-browser-check --disable-background-mode"
-            $script:lastBrowserLaunch = [DateTime]::UtcNow
-            $newWindow = Start-Process -FilePath $browserPath -ArgumentList $argsLine -PassThru
-            if (-not $newWindow.WaitForExit(1000)) { $script:ownedBrowser = $newWindow; return }
-            if (Get-OwnedBrowser) { return }
-        }
-    } catch { Write-LaunchLog "Dedicated window: $($_.Exception.Message)" }
-    try { Start-Process $appUrl } catch { Write-LaunchLog "Open the dashboard at $appUrl. $($_.Exception.Message)" }
-}
-
-function Close-Dashboard {
-    if ($headless) { return }
-    $window = Get-OwnedBrowser
-    if (-not $window -or $window.HasExited) { return }
-    # Only the browser process launched with OCC's dedicated profile is eligible.
-    try {
-        [void]$window.CloseMainWindow()
-        if (-not $window.WaitForExit(4000)) { $window.Kill(); $window.WaitForExit() }
+        Start-Process -FilePath $appUrl -ErrorAction Stop
+        $script:lastBrowserOpen = [Diagnostics.Stopwatch]::StartNew()
+        Write-LaunchLog "Opened $appUrl in the default browser."
     } catch {
-        if (-not $window.HasExited) { throw }
+        Write-LaunchLog "Open the dashboard at $appUrl. $($_.Exception.Message)"
     }
 }
 
@@ -106,7 +53,6 @@ try {
     $node = Join-Path $PSScriptRoot 'runtime\node.exe'
     $stdout = Join-Path $logDir 'server.log'
     $stderr = Join-Path $logDir 'server-errors.log'
-    if (-not $headless) { $browserPath = Find-BrowserPath }
     $openWhenReady = -not $headless
     do {
         Write-LaunchLog "Starting OCC server on $baseUrl"
@@ -136,7 +82,6 @@ try {
         Write-LaunchLog "Server exited with code $serverExit"
     } while ($serverExit -eq 75)
     if ($serverExit -ne 0) { throw "Server exited with code $serverExit. See server-errors.log." }
-    Close-Dashboard
 } catch {
     $detail = $_.Exception.Message
     try { Write-LaunchLog $detail } catch {}

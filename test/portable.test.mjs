@@ -16,6 +16,13 @@ test('portable launcher bootstraps local verified runtime',()=>{
  assert.match(script,/node\.exe SHA256 mismatch/i);
  assert.match(script,/Join-Path \$app 'runtime'/i);
 });
+test('Windows opens the dashboard through its HTTP association and never manages the browser process',()=>{
+ const launcher=read('RUN_WINDOWS.ps1');
+ const open=launcher.slice(launcher.indexOf('function Open-Dashboard'),launcher.indexOf('[void][IO.Directory]'));
+ assert.match(launcher,/\$appUrl = "\$baseUrl\/binance"/);
+ assert.match(open,/^\s*Start-Process -FilePath \$appUrl -ErrorAction Stop\s*$/m);
+ assert.doesNotMatch(launcher,/msedge\.exe|chrome\.exe|firefox\.exe|browser\.exe|--app=|--user-data-dir|CloseMainWindow|Stop-Process|\.Kill\(\)/i);
+});
 test('runtime hashes match source documentation',()=>{
  const ps=read('BOOTSTRAP_RUNTIME.ps1'),doc=read('RUNTIME_SOURCE.txt');
  for(const hash of ['ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2','1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9']){
