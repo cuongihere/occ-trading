@@ -135,8 +135,9 @@ test('AUTO cannot arm a peer until its candle engine and live feed are ready',as
  const peer=p.get('XAUUSDT');
  let arms=0;
  p.btc.api={key:'fixture-key',secret:'fixture-secret'};peer.api=p.btc.api;
+ peer.environment='production';
  peer.inspect=async()=>({symbol:peer.symbol,canTrade:true,dualSidePosition:false,positionSourcesAgree:true,
-  positionBTC:0,accountPositionBTC:0,openOrders:0,openAlgos:0});
+  positionBTC:0,accountPositionBTC:0,openOrders:0,openAlgos:0,marginType:'ISOLATED',leverage:peer.config.leverage});
  peer.arm=async()=>{arms++;peer.armed=true;};
  await p.enable('XAUUSDT','CHAP NHAN XAUUSDT FUTURES');
  assert.equal(arms,0);assert.ok(peer.autoEnableRequest);

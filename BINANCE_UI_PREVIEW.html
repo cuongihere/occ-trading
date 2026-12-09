@@ -1002,7 +1002,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   <div class="quoteMeta" id="btcPriceTime">Chưa nhận được giao dịch trực tiếp</div>
  </div>
  </div>
- <div class="panel configPanel"><div class="selectedConfigCard"><div class="selectedConfigTitle">CẤU HÌNH LỆNH · <strong id="selectedConfigSymbol">BTCUSDT</strong></div><div id="selectedConfigOverview" class="selectedConfigOverview">Đang đọc cấu hình...</div><button id="openCoinSettings" type="button" class="minor">Chỉnh sửa cấu hình lệnh</button></div>
+ <div class="panel configPanel"><div class="selectedConfigCard"><div class="selectedConfigTitle">CẤU HÌNH LỆNH · <strong id="selectedConfigSymbol">BTCUSDT</strong></div><div id="selectedConfigOverview" class="selectedConfigOverview">Đang đọc cấu hình...</div><div id="selectedExchangeConfig" class="small">Binance · Đang đọc cấu hình sàn</div><button id="openCoinSettings" type="button" class="minor">Chỉnh sửa cấu hình lệnh</button></div>
   <details id="autoConfigDetails" class="autoConfigDetails">
    <summary class="autoConfigSummary">
     <span class="autoConfigHeading">Auto <span class="configVersion">TP v5</span></span>
@@ -1010,6 +1010,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
     <span class="autoConfigControl">Chỉnh sửa</span>
    </summary>
    <div class="autoConfigBody"><button type="button" class="configModalClose" id="closeConfigBtn" aria-label="Đóng cài đặt">×</button>
+  <p id="btcExchangeConfig" class="small">Binance · Đang đọc cấu hình sàn</p>
   <div class="configPrimary">
    <label>Ký quỹ USDT<input id="marginUSDT" type="number" step="any" min=".01"></label>
    <label>Đòn bẩy<input id="leverage" type="number" step="1" min="1" max="20"></label>
@@ -1213,6 +1214,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
 </dialog>
 <dialog id="coinSettingsDialog" class="coinDialog">
  <h2 id="coinSettingsTitle">Cài đặt coin</h2>
+ <p id="coinExchangeConfig" class="small">Binance · Đang đọc cấu hình sàn</p>
  <div class="coinForm">
   <label>Ký quỹ USDT<input id="coinMargin" type="number" min=".01" step="any"></label>
   <label>Đòn bẩy 1–20x<input id="coinLeverage" type="number" min="1" max="20" step="1"></label>
@@ -1486,9 +1488,11 @@ $('enabled').onchange=async()=>{
    const statusResponse=await fetch('/api/binance/live-status',{cache:'no-store'});
    if(!statusResponse.ok)throw Error('Không đọc được trạng thái Binance hiện tại');
    const current=await statusResponse.json();
-   if($('settingStatus').textContent==='Đang sửa…'&&!await saveConfig(true))throw Error('Chưa lưu được cấu hình BTCUSDT.');
-   const reverse=current.config?.reverseOnSignal?' Đảo chiều MARKET đang bật.':'';
-   if(!confirm('Bật AUTO BTCUSDT tiền thật? App sẽ nhận cả vị thế mở tay và lệnh chờ đang có trên Binance, quản lý SL/TP theo cấu hình BTCUSDT.'+reverse))throw Error('Đã hủy bật Auto');
+   const edited=$('settingStatus').textContent==='Đang sửa…';
+   if(edited&&!await saveConfig(true))throw Error('Chưa lưu được cấu hình BTCUSDT.');
+   const savedConfig=edited?config():current.config;
+   const reverse=savedConfig?.reverseOnSignal?' Đảo chiều MARKET đang bật.':'';
+   if(!confirm('Bật AUTO BTCUSDT tiền thật? App sẽ nhận cả vị thế mở tay và lệnh chờ đang có trên Binance, quản lý SL/TP theo cấu hình BTCUSDT.'+autoSetupText(savedConfig?.leverage)+reverse))throw Error('Đã hủy bật Auto');
    const acceptance=prompt('Nhập CHAP NHAN BTC FUTURES để bật Auto tiền thật:');
    if(acceptance!=='CHAP NHAN BTC FUTURES')throw Error('Chưa xác nhận');
    await request('on',{acceptance});$('apiError').textContent='Đã gửi yêu cầu bật AUTO BTCUSDT.';
@@ -1496,6 +1500,18 @@ $('enabled').onchange=async()=>{
  }catch(e){$('apiError').textContent=e.message;}
  finally{autoBusy=false;await refreshLive();}
 };
+function binanceConfigText(account,connected){
+ if(!connected)return 'Binance · Chưa kết nối';
+ if(!account)return 'Binance · Chờ đồng bộ cấu hình sàn';
+ const mode={CROSS:'Cross',CROSSED:'Cross',ISOLATED:'Isolated'}[String(account.marginType||'').toUpperCase()];
+ const leverage=Number(account.leverage);
+ return 'Binance · '+(mode||'Chưa xác minh margin')+' · '+
+  (Number.isInteger(leverage)&&leverage>0?leverage+'x':'Chưa xác minh đòn bẩy');
+}
+function autoSetupText(leverage){
+ const target=Number.isInteger(leverage)&&leverage>0?leverage+'x theo cấu hình đã lưu':'đòn bẩy đã lưu';
+ return ' Khi mã này FLAT và sạch lệnh, app đồng bộ Isolated và '+target+' rồi chờ tín hiệu OCC mới.';
+}
 function watchedEntryText(rows){
  return (rows||[]).map(o=>'Đã nhận '+o.type+' '+o.side+' · '+o.quantity+(Number(o.price)>0?' @ '+o.price:'')+' · #'+o.orderId).join(' | ');
 }
@@ -1507,6 +1523,7 @@ async function refreshLive(){
   const r=await fetch('/api/binance/live-status',{cache:'no-store'});
   if(!r.ok)throw Error('HTTP '+r.status);
   const s=await r.json(),a=s.account||null,protectionOnly=managesProtectionOnly(s);
+  $('btcExchangeConfig').textContent=binanceConfigText(a,s.connected);
   if(!setupLoaded&&s.config){applyConfig(s.config);setupLoaded=true;scheduleSizingValidation();if(s.connected)$('credentialEditor').open=false;}
   $('connection').textContent=s.connected?'BINANCE KẾT NỐI':s.error?'API LỖI · THỬ LẠI':s.credentialSaved?'ĐANG KẾT NỐI':'CHƯA KẾT NỐI';
   $('connection').className='status'+(s.connected?' ok':s.error?' bad':'');
@@ -2158,7 +2175,7 @@ const unifiedUI=(()=>{
     toggle.checked=on;await toggle.onchange();
    }else if(!on){await control('off',{symbol});}
    else{
-    const warning='BẬT AUTO '+symbol+' FUTURES TIỀN THẬT? App sẽ nhận vị thế mở tay và lệnh chờ đang có trên Binance, quản lý SL/TP theo cấu hình mã này.'+(row.config?.reverseOnSignal?' Đảo chiều MARKET đang ON.':'');
+    const warning='BẬT AUTO '+symbol+' FUTURES TIỀN THẬT? App sẽ nhận vị thế mở tay và lệnh chờ đang có trên Binance, quản lý SL/TP theo cấu hình mã này.'+autoSetupText(row.config?.leverage)+(row.config?.reverseOnSignal?' Đảo chiều MARKET đang ON.':'');
     if(!confirm(warning))return;
     const expected='CHAP NHAN '+symbol+' FUTURES';
     if(prompt('Nhập '+expected+':')!==expected)throw Error('Chưa xác nhận');
@@ -2268,12 +2285,15 @@ const unifiedUI=(()=>{
   const row=current();if(!row)return;
   renderReconcile();
   el('selectedConfigSymbol').textContent=selected;
+  const exchangeConfig=binanceConfigText(row.account,row.connected);
+  el('selectedExchangeConfig').textContent=exchangeConfig;
+  el('coinExchangeConfig').textContent=exchangeConfig;
   const c=row.config;
   const latest=row.lastSignal;
   el('selectedChartLive').textContent=latest?
    'Live '+selected+': '+latest.side+' · '+new Date(latest.time).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})+' · '+latest.message+' | L/S lịch sử trên chart chỉ để tham chiếu.':
    selected+': '+(row.market?.ready?'Đang theo dõi nến đóng M15':'Chờ WebSocket đồng bộ')+' · Chưa có tín hiệu live trong phiên này. L/S lịch sử trên chart chỉ để tham chiếu.';
-  el('selectedConfigOverview').textContent=c ? `${c.marginUSDT??'—'} USDT · ${c.leverage??'—'}x · ${c.side??'—'}\n${c.entryMode??'—'} · SL ${c.slPercent??'—'}%${c.stepStopEnabled?' · Dời SL theo TP':''}\nTP ${c.tp1Val??'—'} / ${c.tp2Val??'—'} / ${c.tp3Val??'—'} ${c.tpMode==='Points'?'points':'%'}` : 'Chưa có cấu hình';
+  el('selectedConfigOverview').textContent=c ? `App · Isolated · ${c.leverage??'—'}x\n${c.marginUSDT??'—'} USDT · ${c.side??'—'}\n${c.entryMode??'—'} · SL ${c.slPercent??'—'}%${c.stepStopEnabled?' · Dời SL theo TP':''}\nTP ${c.tp1Val??'—'} / ${c.tp2Val??'—'} / ${c.tp3Val??'—'} ${c.tpMode==='Points'?'points':'%'}` : 'Chưa có cấu hình';
   el('unifiedPositionCount').textContent=String(model.openPositions??0);
   el('unifiedStatus').textContent=(model.armedCount||0)+' AUTO ON · '+(model.openPositions||0)+' vị thế';
   el('altAutoToggle').checked=!!(row.armed||row.autoRequested);

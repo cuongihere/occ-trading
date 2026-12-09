@@ -6,7 +6,7 @@ const GETS=new Set(['/fapi/v1/time','/fapi/v1/exchangeInfo','/fapi/v1/ticker/pri
  '/fapi/v1/openOrders','/fapi/v1/openAlgoOrders','/fapi/v1/allOrders','/fapi/v1/allAlgoOrders',
  '/fapi/v1/order','/fapi/v1/algoOrder','/fapi/v1/userTrades','/fapi/v1/income']);
 const adoptedExitCancel=Symbol('verified reduce-only exit');
-const POSTS=new Set(['/fapi/v1/order','/fapi/v1/algoOrder','/fapi/v1/leverage']);
+const POSTS=new Set(['/fapi/v1/order','/fapi/v1/algoOrder','/fapi/v1/leverage','/fapi/v1/marginType']);
 const DELETES=new Set(['/fapi/v1/algoOrder','/fapi/v1/order']);
 export class FuturesTransport{
  constructor({apiKey,apiSecret,fetchFn=fetch,clock=Date.now,environment='demo',productionConsent=null,allowedSymbols=['BTCUSDT'],unifiedConsent=null}){
@@ -42,6 +42,10 @@ export class FuturesTransport{
    if(!this.allowedSymbols.has(params.symbol)||!Number.isInteger(value)||value<1||value>20||
       Object.keys(params).some(k=>!['symbol','leverage'].includes(k)))
     throw Error('BTCUSDT leverage must be an integer between 1x and 20x');
+  }
+  if(method==='POST'&&path==='/fapi/v1/marginType'){
+   if(params.marginType!=='ISOLATED'||Object.keys(params).some(k=>!['symbol','marginType'].includes(k)))
+    throw Error('Only an allowed symbol with ISOLATED margin may be configured');
   }
   if(method==='POST'&&path==='/fapi/v1/order'){
    if(params.type==='LIMIT'){

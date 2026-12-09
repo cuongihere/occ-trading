@@ -6,6 +6,7 @@ import {cleanupFlatSymbolExits} from './futures-adopt-exits.mjs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
 import {verifyEmptySymbol} from './futures-flat-proof.mjs';
 import {readReversalIntent} from './futures-reversal-recovery.mjs';
+import {prepareAutoSymbol} from './futures-auto-setup.mjs';
 
 function checkPosition(s,a){
  if(a?.symbol!==s.symbol||!a.canTrade||a.dualSidePosition!==false||a.positionSourcesAgree!==true)
@@ -94,6 +95,18 @@ export async function activateSymbol(s,{assertCurrent,marketReady,quote}){
   }
  }finally{s.busy=false;}
  if(!marketReady())throw Error('Đang chờ nến M15 và giá trực tiếp của '+s.symbol);
- const price=await quote();assertCurrent();
- await s.arm('CHAP NHAN BTC FUTURES',price,{symbolScoped:true});
+ const preparedAPI=s.api,preparedConfig=JSON.stringify(s.config);
+ const assertPrepared=()=>{
+  assertCurrent();
+  if(s.api!==preparedAPI||JSON.stringify(s.config)!==preparedConfig)
+   throw Error(s.symbol+' · Kết nối hoặc cấu hình đã đổi trong lúc chuẩn bị AUTO.');
+ };
+ claimSession(s,assertPrepared);
+ try{
+  await prepareAutoSymbol(s,{assertCurrent:assertPrepared});
+ }finally{s.busy=false;}
+ assertPrepared();
+ if(!marketReady())throw Error('Đang chờ nến M15 và giá trực tiếp của '+s.symbol);
+ const price=await quote();assertPrepared();
+ await s.arm('CHAP NHAN BTC FUTURES',price,{symbolScoped:true,assertCurrent:assertPrepared});
 }

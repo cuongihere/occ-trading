@@ -41,7 +41,7 @@ test('Server is Futures-only and Paper routes are gone',()=>{
 });
 test('Windows workflow tests and bundles all required runtime files',()=>{
  const build=read('BUILD_PORTABLE.ps1'),workflow=read('.github/workflows/windows-portable.yml');
- for(const file of ['server.mjs','server-feed.mjs','market-quote-stream.mjs','second-candles.mjs','occ-signal-engine.mjs',
+ for(const file of ['server.mjs','server-feed.mjs','market-quote-stream.mjs','second-candles.mjs','occ-signal-engine.mjs','futures-auto-setup.mjs',
   'entry-comparison.mjs','entry-comparison-market.mjs','entry-comparison-service.mjs','entry-comparison-store.mjs',
   'square-publisher.mjs','square-chart-render.mjs','START_WINDOWS.bat',
   'START_WINDOWS.vbs','RUN_WINDOWS.ps1','BOOTSTRAP_RUNTIME.ps1','occ-pnl-worker.mjs'])

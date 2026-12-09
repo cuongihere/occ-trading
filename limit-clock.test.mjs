@@ -20,7 +20,8 @@ async function setup(t,skew){
   let body;
   if(path==='/fapi/v1/time')body={serverTime:clock.now+skew};
   else if(path==='/fapi/v2/account')body={canTrade:true,assets:[
-   {asset:'USDT',availableBalance:'1000',walletBalance:'1000'}],positions:[]};
+   {asset:'USDT',availableBalance:'1000',walletBalance:'1000'}],
+   positions:[{symbol:'XAUUSDT',positionSide:'BOTH',positionAmt:'0'}]};
   else if(path==='/fapi/v1/positionSide/dual')body={dualSidePosition:false};
   else if(path==='/fapi/v1/symbolConfig')body=[{symbol:'XAUUSDT',marginType:'ISOLATED',leverage:5}];
   else if(path==='/fapi/v3/positionRisk')body=[];

@@ -22,7 +22,7 @@ function exchange(){
    calls.push({method:'GET',path,p});
    if(path==='/fapi/v2/account')return {canTrade:true,assets:[
     {asset:'USDT',availableBalance:'1000',walletBalance:'1000'}
-   ],positions:[{symbol,positionAmt:String(state.qty)}]};
+   ],positions:[{symbol,positionSide:'BOTH',positionAmt:String(state.qty)}]};
    if(path==='/fapi/v1/positionSide/dual')return {dualSidePosition:false};
    if(path==='/fapi/v1/symbolConfig')return [{symbol,marginType:'ISOLATED',leverage:5}];
    if(path==='/fapi/v3/positionRisk')return state.qty?[{

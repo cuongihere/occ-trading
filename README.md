@@ -21,6 +21,8 @@ The **So sánh vào lệnh** tab records the first live price that satisfies the
 
 After restart, enable AUTO on the chosen symbol to manage its existing USDⓈ-M One-way position and working entry orders, including manual trades. OCC uses the verified net position and actual entry price. It retains valid exchange protection, adjusts mismatched exits and follows partial fills. A previously managed position resumes its documented take profits and stepped stop. The UI displays the reason while the request is waiting for exchange data. Fresh entries still require a synchronized market feed.
 
+For a FLAT symbol with no working orders, enabling AUTO verifies the signed exchange state, sets Isolated margin and the symbol's saved leverage if needed, then reads Binance back before arming. The selected-symbol card and settings show the actual Binance margin mode and leverage alongside the app configuration. A clean reconciliation confirms positions and orders; AUTO also needs valid exchange settings, sizing and live market data, then waits for a new OCC signal. Existing positions and orders follow the takeover flow without this settings change.
+
 ## Binance Square (optional)
 
 Binance Square provides a separate posting-only OpenAPI key. Create it in
@@ -47,7 +49,7 @@ Posts are public and cryptocurrency futures trading is high risk.
 
 - Add symbols using the **+ Coin** field on the same dashboard; Binance `exchangeInfo` must verify the symbol is TRADING, USDT-quoted and USDT-margined perpetual.
 - Click a coin tab to switch the single chart and selected-coin position/SL/TP readback. The position summary below remains multi-coin.
-- Each symbol has independent margin, leverage, side filter, Entry mode, STOP, TP settings and reversal toggle. Copy from BTC and adjust; leverage must match the leverage set on Binance.
+- Each symbol has independent margin, leverage, side filter, Entry mode, STOP, TP settings and reversal toggle. Copy from BTC and adjust; when AUTO is enabled on a verified FLAT symbol with no working orders, OCC synchronizes Isolated margin and the saved leverage on Binance.
 - BTC's existing `data/futures-*` state and `binance-live-stats.sqlite` are preserved. Additional symbols use `data/futures-SYMBOL-*.json` and `data/binance-SYMBOL-live-stats.sqlite`, never shared across symbols.
 - AUTO defaults OFF for every symbol after startup. Individual coin AUTO and the explicit **AUTO TẤT CẢ** action are opt-in; selecting a coin for AUTO does not arm it. OFF does not remove exchange-side STOP/TP.
 - A per-account serial trade queue checks a fresh signed Binance balance before each Entry; unrelated exchange positions/unknown orders block trading. Previously managed positions must be verified using their exact Entry and Algo IDs.

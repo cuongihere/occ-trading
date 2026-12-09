@@ -290,7 +290,7 @@ export class BrowserFutures{
    throw Error('Binance /fapi/v1/positionSide/dual: dữ liệu One-way/Hedge không hợp lệ');
   if(!Array.isArray(config))throw Error('Binance /fapi/v1/symbolConfig: phản hồi không phải danh sách');
   const c=config.find(x=>x?.symbol===this.symbol);
-  if(!c)throw Error('Binance /fapi/v1/symbolConfig: không có cấu hình BTCUSDT');
+  if(!c)throw Error('Binance /fapi/v1/symbolConfig: không có cấu hình '+this.symbol);
   if(!Array.isArray(positions))throw Error('Binance /fapi/v3/positionRisk: phản hồi không phải danh sách');
   if(!Array.isArray(orders))throw Error('Binance /fapi/v1/openOrders: phản hồi không phải danh sách');
   if(!Array.isArray(algos))throw Error('Binance /fapi/v1/openAlgoOrders: phản hồi không phải danh sách');
@@ -312,7 +312,7 @@ export class BrowserFutures{
    tickSize:Number(f('PRICE_FILTER')?.tickSize)
   }:symbolExecutionFilters(market,{strict:true});
   if(!(this.filters.stepSize>0)||!(this.filters.minQty>0)||!(this.filters.tickSize>0))
-   throw Error('Binance /fapi/v1/exchangeInfo: thiếu quy tắc bước khối lượng hoặc giá BTCUSDT');
+   throw Error('Binance /fapi/v1/exchangeInfo: thiếu quy tắc bước khối lượng hoặc giá '+this.symbol);
   const usdt=account.assets.find(x=>x.asset==='USDT');
   if(!usdt)throw Error('Binance /fapi/v2/account: không thấy tài sản USDT Futures');
   const availableUSDT=Number(usdt.availableBalance),walletUSDT=Number(usdt.walletBalance);
@@ -320,10 +320,10 @@ export class BrowserFutures{
    throw Error('Binance /fapi/v2/account: số dư USDT không hợp lệ');
   const matching=positions.filter(x=>x?.symbol===this.symbol);
   if(matching.some(x=>x.positionSide!=='BOTH')||matching.length>1)
-   throw Error('Binance /fapi/v3/positionRisk: vị thế BTCUSDT không ở chế độ One-way');
+   throw Error('Binance /fapi/v3/positionRisk: vị thế '+this.symbol+' không ở chế độ One-way');
   const p=matching[0]??null;
   const positionBTC=p?Number(p.positionAmt):0; // An absent V3 record means FLAT.
-  if(!Number.isFinite(positionBTC))throw Error('Binance /fapi/v3/positionRisk: số lượng BTC không hợp lệ');
+  if(!Number.isFinite(positionBTC))throw Error('Binance /fapi/v3/positionRisk: số lượng '+this.symbol+' không hợp lệ');
   // Keep the independent account evidence for mutation-sensitive settlement.
   // Missing/blank values must not become a false zero via Number(null/'').
   const validAmount=value=>{
@@ -341,7 +341,7 @@ export class BrowserFutures{
    (!p||validAmount(p.positionAmt))&&accountPositionBTC===positionBTC;
   const leverage=Number(c.leverage);
   if(!Number.isInteger(leverage)||leverage<=0)
-   throw Error('Binance /fapi/v1/symbolConfig: đòn bẩy BTCUSDT không hợp lệ');
+   throw Error('Binance /fapi/v1/symbolConfig: đòn bẩy '+this.symbol+' không hợp lệ');
   const totalWallet=Number(account.totalWalletBalance),totalMargin=Number(account.totalMarginBalance),
    totalUnrealized=Number(account.totalUnrealizedProfit),initialMargin=Number(account.totalInitialMargin);
   const unrealizedBTC=p?Number(p.unRealizedProfit??p.unrealizedProfit??0):0;
@@ -744,7 +744,7 @@ export class BrowserFutures{
   if(monitorOnly||this.previousProtection)await verifyOfflineTakeProfits(this,openIds);
   return saved;
  }
- async arm(acceptance,marketPrice,{symbolScoped=false}={}){
+ async arm(acceptance,marketPrice,{symbolScoped=false,assertCurrent=()=>{}}={}){
   this.assertNoPendingStepStop();
   if(!this.api)throw Error('Kết nối API trên trang Binance trước');
   if(this.environment!=='production')throw Error('Chỉ sử dụng Binance Futures thật');
@@ -752,8 +752,12 @@ export class BrowserFutures{
   if(this.armed)throw Error('AUTO đã bật');
   if(this.busy||this.connecting||this.pendingLimit)
    throw Error(this.error||'OCC đang xử lý hoặc còn LIMIT chưa đối soát');
-  const requestedEpoch=this.armEpoch;
-  const assertArmCurrent=()=>{if(this.armEpoch!==requestedEpoch)throw Error('AUTO đã được tắt trong lúc kiểm tra');};
+  const requestedEpoch=this.armEpoch,requestedAPI=this.api;
+  const assertArmCurrent=()=>{
+   assertCurrent();
+   if(this.armEpoch!==requestedEpoch)throw Error('AUTO đã được tắt trong lúc kiểm tra');
+   if(this.api!==requestedAPI)throw Error(this.symbol+' · Kết nối Binance đã đổi trong lúc kiểm tra AUTO.');
+  };
   this.busy=true;
   try{
    if(this.canResumeManagedPosition()){
@@ -779,15 +783,25 @@ export class BrowserFutures{
    if(this.halted||this.activeProtection||this.previousProtection)
     throw Error(this.error||'OCC có vị thế/chốt bảo vệ chưa đối soát; không bật Auto');
    const a=await this.inspect();
-   if(!a.canTrade||(!symbolScoped&&a.hasOtherPositions)||a.dualSidePosition!==false||a.marginType!=='ISOLATED'||
-      a.leverage!==this.config.leverage||a.hasUnknownOrders||a.positionBTC!==0)
-    throw Error('Yêu cầu BTCUSDT One-way, ISOLATED, đúng đòn bẩy, không có vị thế/lệnh cũ');
+   assertArmCurrent();
+   if(a.symbol!==this.symbol||a.positionSourcesAgree!==true)
+    throw Error(this.symbol+' · Vị thế trên tài khoản và positionRisk chưa khớp.');
+   if(!a.canTrade)throw Error(this.symbol+' · Binance chưa xác nhận quyền giao dịch Futures.');
+   if(a.dualSidePosition!==false)throw Error(this.symbol+' · Binance đang ở Hedge, OCC cần chế độ One-way.');
+   if(!symbolScoped&&a.hasOtherPositions)throw Error(this.symbol+' · Còn vị thế khác chưa được OCC xác minh.');
+   if(a.positionBTC!==0||a.accountPositionBTC!==0)throw Error(this.symbol+' · Còn vị thế trên Binance cần tiếp nhận hoặc đối soát.');
+   if(a.hasUnknownOrders||a.openOrders!==0||a.openAlgos!==0)
+    throw Error(this.symbol+' · Còn lệnh thường hoặc SL/TP cần đối soát.');
+   if(a.marginType!=='ISOLATED')
+    throw Error(this.symbol+' · Ký quỹ Binance đang là '+a.marginType+', cần ISOLATED.');
+   if(a.leverage!==this.config.leverage)
+    throw Error(this.symbol+' · Binance đang '+a.leverage+'x, cần đúng đòn bẩy '+this.config.leverage+'x đã lưu.');
    const sizing=this.sizingPreview(this.config,marketPrice);
    if(sizing.status!=='valid')throw Error('Chưa thể bật AUTO: '+sizing.message);
    assertArmCurrent();
    this.observeExistingOnly=false;
    this.armed=true;this.armEpoch++;this.recoveryStatus='idle';
-   this.log('AUTO_ON','BẬT AUTO TIỀN THẬT, chờ tín hiệu BTCUSDT');return this.snapshot();
+   this.log('AUTO_ON','BẬT AUTO TIỀN THẬT, chờ tín hiệu '+this.symbol);return this.snapshot();
   }finally{this.busy=false;}
  }
  disarm(){this.autoEnableRequest=null;this.armed=false;this.armEpoch++;this.log('AUTO_OFF','Không mở lệnh mới; giữ lệnh SL/TP đã đặt trên Futures thật');return this.snapshot();}

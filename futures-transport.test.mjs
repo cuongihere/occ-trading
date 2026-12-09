@@ -50,6 +50,31 @@ test('BTCUSDT leverage update is signed, strict and never sent to other markets'
  t.close();
 });
 
+test('AUTO margin setup accepts only signed ISOLATED assignments to the approved symbol and never retries',async()=>{
+ const calls=[];
+ const transport=new FuturesTransport({apiKey:'test-key',apiSecret:'test-secret',environment:'production',
+  productionConsent:'I_ACCEPT_LIVE_BTCUSDT',allowedSymbols:['1000PEPEUSDT'],unifiedConsent:'OCC_UNIFIED_SYMBOL_EXECUTOR',
+  clock:()=>10000,fetchFn:async(url,options)=>{
+   calls.push({url,options});
+   return {ok:false,status:400,json:async()=>({code:-4046,msg:'No need to change margin type.'})};
+  }});
+ for(const params of [
+  {symbol:'DOTUSDT',marginType:'ISOLATED'},{marginType:'ISOLATED'},
+  {symbol:'1000PEPEUSDT',marginType:'CROSSED'},
+  {symbol:'1000PEPEUSDT',marginType:'ISOLATED',positionSide:'BOTH'}
+ ])await assert.rejects(transport.post('/fapi/v1/marginType',params));
+ assert.equal(calls.length,0);
+ await assert.rejects(transport.post('/fapi/v1/marginType',{symbol:'1000PEPEUSDT',marginType:'ISOLATED'}),/code -4046/);
+ assert.equal(calls.length,1);
+ const {url,options}=calls[0],body=new URLSearchParams(options.body);
+ assert.equal(new URL(url).pathname,'/fapi/v1/marginType');
+ assert.equal(options.method,'POST');
+ assert.equal(body.get('symbol'),'1000PEPEUSDT');assert.equal(body.get('marginType'),'ISOLATED');
+ const signature=body.get('signature');body.delete('signature');
+ assert.equal(signature,createHmac('sha256','test-secret').update(body.toString()).digest('hex'));
+ transport.close();
+});
+
 test('Binance -1021 automatically resyncs by server time and retries ONLY signed GET once',async()=>{
  const start=1000000,serverTime=start+120000,seen=[];
  const transport=new FuturesTransport({apiKey:'key',apiSecret:'secret',

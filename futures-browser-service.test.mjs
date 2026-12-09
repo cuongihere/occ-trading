@@ -337,7 +337,7 @@ test('Position not owned by OCC cannot be adopted or traded while occupied',asyn
   dataDir:dir,transportFactory:()=>fx.api,credentialVault:makeVault(dir)});
  await svc.connect(creds);
  fx.position.qty=.004;
- await assert.rejects(svc.arm('CHAP NHAN BTC FUTURES',77000),/không có vị thế\/lệnh cũ/);
+ await assert.rejects(svc.arm('CHAP NHAN BTC FUTURES',77000),/BTCUSDT · Còn vị thế/);
  assert.equal(fx.calls.filter(x=>x.method==='POST').length,0);
 });
 test('After one TP filled, OCC resumes only if remaining active TP amounts equal remaining BTC',async t=>{

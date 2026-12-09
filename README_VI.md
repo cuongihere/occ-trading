@@ -34,6 +34,12 @@ Lỗi lịch sử P&L `-4166` xuất hiện khi truy vấn vượt phạm vi Bin
 
 Giao dịch đã xác minh được lưu trong thư mục `data/` và vẫn tính khi đã quá 30 ngày hoặc khi xóa mã khỏi danh sách theo dõi. Giữ thư mục này khi cập nhật hoặc chuyển máy. Nếu lịch sử cục bộ bị mất, app chỉ có thể bổ sung các lượt khớp còn truy xuất và xác minh được từ Binance. Di chuột lên ô để xem số lượt khớp đã tính và thời điểm khớp gần nhất. Khi chưa có lượt khớp OCC xác minh được, app hiển thị **—**.
 
+## Mã mới báo AUTO · CHỜ dù đã đối soát sạch
+
+**FLAT, sạch lệnh** xác nhận mã không còn vị thế hay lệnh chờ. Bật AUTO còn cần chế độ ký quỹ, đòn bẩy, khối lượng và dữ liệu thị trường hợp lệ. Bản sửa tự đồng bộ **Isolated** và **đòn bẩy đã lưu của mã** khi bạn bật AUTO trên mã đã được Binance xác minh FLAT, sạch lệnh. App đọc lại cấu hình sàn sau mỗi thay đổi trước khi bật AUTO. Vị thế và lệnh đang có được xử lý theo luồng tiếp nhận bên dưới.
+
+Thẻ cấu hình và Settings hiển thị riêng **App · Isolated · 5x** và cấu hình Binance thực tế, chẳng hạn **Binance · Cross · 20x**. Nếu vẫn chờ, app ghi đúng tên mã cùng điều kiện chưa đạt. Mất phản hồi khi đổi cấu hình sẽ được kiểm tra lại trên sàn; bấm **AUTO · CHỜ** để hủy yêu cầu. Khi đã **AUTO ON**, bot đợi tín hiệu OCC mới lúc M15 đóng, không vào lệnh ngay chỉ vì đã đối soát sạch.
+
 ## Bật AUTO khi trên Binance đã có vị thế hoặc lệnh chờ
 
 Sau khi mở lại app, chọn **AUTO OFF** trên thẻ của mã cần quản lý và xác nhận. Nút này nhận cả vị thế mở tay và lệnh vào đang chờ của mã trên tài khoản USDⓈ-M One-way đã kết nối. App kiểm tra giá vốn, chiều và khối lượng thực tế. Với vị thế OCC cũ đã xác minh, app tiếp tục từ các TP đã khớp và mức SL đang quản lý. Với vị thế mới tiếp nhận, app dùng cấu hình của mã để đặt bảo vệ ngay. Nút hiện **AUTO · CHỜ** trong khi chờ dữ liệu Binance. Bấm lại để hủy yêu cầu đang chờ.
