@@ -556,7 +556,7 @@ html,body{height:100%;overflow:hidden!important}
  display:grid!important;grid-template-columns:minmax(0,1fr);
  grid-template-rows:32px 46px 54px minmax(0,1fr) 140px!important;
  gap:5px!important;padding:7px 9px!important;max-width:none!important}
-.app>.topbar{grid-row:1}.app>.kpis{grid-row:2}.app>.topgrid{grid-row:3}
+.app>.topbar{grid-row:1}#liveTradePanel>.kpis{grid-row:2}.app>.topgrid{grid-row:3}
 .app>.chartWorkbench{grid-row:4}.app>.positionSection{grid-row:5}
 .app>footer{display:none!important}
 .topbar{min-height:0!important;padding:0!important}
@@ -797,7 +797,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 
 /* Three-column terminal layout. All original trading controls remain mounted. */
 .app{display:flex!important;flex-direction:column!important;height:auto!important;max-height:none!important;min-height:100dvh!important;overflow:visible!important;max-width:none!important;gap:12px!important;padding:12px 16px!important}
-.app>.topbar{flex:none;min-height:40px!important}.app>.kpis{flex:none;min-height:60px!important}
+.app>.topbar{flex:none;min-height:40px!important}#liveTradePanel>.kpis{flex:none;min-height:60px!important}
 .terminalWorkspace{display:grid;grid-template-columns:minmax(165px,190px) minmax(0,1fr) minmax(290px,335px);gap:12px;min-height:560px;height:calc(100dvh - 265px);align-items:stretch}
 .terminalWatch,.terminalTrade{background:#111923;border:1px solid #263342;border-radius:8px;min-width:0;display:flex;flex-direction:column;gap:10px;padding:10px;overflow:auto}
 .terminalHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0 10px;border-bottom:1px solid #263342;color:#d6e2ee;font-weight:700;font-size:11px;letter-spacing:.55px}.terminalHeading small{color:#8fa2b7;font-size:10px;font-weight:500}
@@ -835,7 +835,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .terminalTrade #altPositionSection>.panel{padding:10px}
 .app>.portfolioTable{flex:none;min-height:100px}.portfolioTable .scroll{max-height:220px}
 @media(max-width:1150px){.terminalWorkspace{grid-template-columns:155px minmax(0,1fr) 275px;gap:8px}.app{padding:8px!important}}
-@media(max-width:900px){.terminalWorkspace{height:auto;grid-template-columns:minmax(0,1fr);min-height:0}.terminalCenter{height:560px}.terminalWatch .symbolTabs,.terminalWatch .symbolActions{flex-direction:row;flex-wrap:wrap}.terminalWatch .symbolTabs button{width:auto}.terminalTrade{overflow:visible}.app>.kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}.topbar{flex-wrap:wrap}}
+@media(max-width:900px){.terminalWorkspace{height:auto;grid-template-columns:minmax(0,1fr);min-height:0}.terminalCenter{height:560px}.terminalWatch .symbolTabs,.terminalWatch .symbolActions{flex-direction:row;flex-wrap:wrap}.terminalWatch .symbolTabs button{width:auto}.terminalTrade{overflow:visible}#liveTradePanel>.kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}.topbar{flex-wrap:wrap}}
 
 
 /* One contextual settings entry; controls never share the same visual slot. */
@@ -903,18 +903,47 @@ body.coinAlt #altAutoControl{display:none!important}
 .serverDialog p{color:#bdccdb;line-height:1.5;margin:12px 0 0}
 .serverDialog [hidden],.serverDialog p:empty{display:none!important}
 @media(max-width:720px){.app>.topbar{height:auto!important;flex-wrap:wrap}.topbar .controls{width:100%;height:auto!important;flex-wrap:wrap}}
+
+.workspaceTabs{display:flex;gap:3px;margin-inline-end:auto;padding:3px;background:#101923;border:1px solid var(--terminal-edge);border-radius:7px}
+.workspaceTabs button{background:transparent!important;border:1px solid transparent!important;color:#adbdce!important;padding:6px 10px;white-space:nowrap;font-weight:600;font-size:12px}
+.workspaceTabs button[aria-selected="true"]{background:#17333e!important;border-color:#326173!important;color:#c6f1ff!important}
+#liveTradePanel{display:contents}
+.comparisonBrand{display:none}
+body:has(#entryComparisonPanel:not([hidden])) .comparisonBrand{display:block}
+body:has(#entryComparisonPanel:not([hidden])) :is(#currentSymbolLabel,#connection,#openHistoryBtn,#openBotActivity,.app>footer){display:none!important}
+#entryComparisonPanel[hidden],#liveTradePanel[hidden]{display:none!important}
+html:has(#entryComparisonPanel:not([hidden])){overflow:auto!important}
+body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
+#entryComparisonPanel{min-width:0;display:grid;gap:16px;margin:4px 0 16px;color:var(--terminal-text)}
+.entryHeading,.entryFilters,.entryPager{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.entryHeading{justify-content:space-between;align-items:end}.entryHeading h1{font-size:22px;margin:0 0 5px}.entryHeading p,.entryNote{margin:0;font-size:12px;color:#a6b7c8;line-height:1.5}
+.entryFilters select{min-width:105px;padding:6px 8px;height:32px}
+.entryMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));background:var(--terminal-surface);border:1px solid var(--terminal-edge);border-radius:8px;gap:1px;padding:4px}
+.entryMetric{display:grid;align-content:start;gap:5px;padding:10px}.entryMetric span{color:#a6b7c8;font-size:12px}.entryMetric strong{font-size:21px;font-weight:650;color:#e5edf5}
+.entryList{border:1px solid var(--terminal-edge);border-radius:8px;overflow:hidden;background:var(--terminal-surface)}
+.entryListHeader,.entryPager{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:11px 14px}
+.entryListHeader h2{font-size:15px;margin:0}.entryTableScroll{overflow:auto;max-height:55dvh}.entryTableScroll table{min-width:790px;font-size:12px}
+.entryTableScroll th,.entryTableScroll td{padding:9px 12px;white-space:nowrap;border-bottom:1px solid var(--terminal-edge);line-height:1.5}.entryTableScroll th{background:#182432;text-align:left}.entryTableScroll td{vertical-align:top}
+.entryTableScroll small{display:block;color:#9fb0c1;font-size:11px}.entryDirection{font-weight:650}.entryState{color:#bed2e2}.entryState[data-state="WITHDRAWN"]{color:#f1c387}
+.entryTableScroll .entryEmpty{text-align:center;white-space:normal;padding:28px 14px;color:#a6b7c8}.entryPager{border-top:1px solid var(--terminal-edge)}.entryPager nav{display:flex;align-items:center;gap:8px}.entryPager button{min-height:30px}
+@media(max-width:560px){.entryMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}.entryMetric{padding:8px}.workspaceTabs button{padding:6px}.entryFilters{gap:8px}.entryFilters label{flex:1}.entryListHeader,.entryPager{padding:9px}.entryTableScroll:has(.entryEmpty) table{min-width:0}.entryTableScroll:has(.entryEmpty) thead{display:none}}
 </style>
 </head>
 <body>
 <div class="app">
 <header class="topbar">
- <div><div class="brand" id="currentSymbolLabel">OCC / BTCUSDT</div><div class="small">Futures · Binance</div></div>
+ <div><div class="brand" id="currentSymbolLabel">OCC / BTCUSDT</div><div class="brand comparisonBrand">OCC / Futures</div><div class="small">Futures · Binance</div></div>
+ <nav class="workspaceTabs" role="tablist" aria-label="Không gian làm việc">
+  <button type="button" id="liveTradeTab" role="tab" aria-selected="true" aria-controls="liveTradePanel">Giao dịch</button>
+  <button type="button" id="entryComparisonTab" role="tab" aria-selected="false" aria-controls="entryComparisonPanel" tabindex="-1">So sánh vào lệnh</button>
+ </nav>
  <div class="controls">
  <span id="connection" class="status">CHƯA KẾT NỐI</span>
  <label class="auto" id="autoWrap" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="enabled" type="checkbox" disabled><span id="autoLabel">AUTO BTC OFF</span></label><label class="auto altOnly" id="altAutoControl" style="flex-direction:row;color:#eff6ff;font-size:12px"><input id="altAutoToggle" type="checkbox" disabled><span id="altAutoLabel">AUTO MÃ OFF</span></label>
  <button class="link" type="button" id="openConfigBtn" hidden> Cài đặt</button><button class="link" type="button" id="openHistoryBtn">Lịch sử</button><button class="link" type="button" id="openBotActivity">Nhật ký bot</button>
  <button class="link" type="button" id="openServerControls" aria-haspopup="dialog" aria-controls="serverDialog">Hệ thống</button></div>
 </header>
+<div id="liveTradePanel" role="tabpanel" aria-labelledby="liveTradeTab">
 <section class="kpis">
  <div class="kpi"><div class="label">Ví</div><div id="wallet" class="value">—</div><div class="detail">USDT · Wallet</div></div>
  <div class="kpi"><div class="label">Khả dụng</div><div id="available" class="value">—</div><div class="detail">USDT · Available</div></div>
@@ -1131,6 +1160,30 @@ body.coinAlt #altAutoControl{display:none!important}
 </div></section>
 </aside>
 </main>
+</div>
+<section id="entryComparisonPanel" role="tabpanel" aria-labelledby="entryComparisonTab" hidden>
+ <div class="entryHeading">
+  <div><h1>So sánh vào lệnh</h1><p>Giá giao dịch lúc vượt ngưỡng OCC lần đầu và giá đóng M15 xác nhận. Bảng chỉ ghi nhận tín hiệu, kể cả khi AUTO tắt.</p></div>
+  <div class="entryFilters"><label>Mã giao dịch<select id="entrySymbol"><option value="ALL">Tất cả mã</option></select></label>
+   <label>Thời gian<select id="entryDays"><option value="1" selected>1 ngày</option><option value="3">3 ngày</option><option value="7">7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label></div>
+ </div>
+ <div class="entryMetrics" aria-label="Thống kê trong thời gian đã chọn">
+  <div class="entryMetric"><span>Có cả hai tín hiệu</span><strong id="entryMatched">—</strong></div>
+  <div class="entryMetric"><span>Vượt rồi rút lại</span><strong id="entryWithdrawn">—</strong></div>
+  <div class="entryMetric"><span>Tín hiệu sớm được xác nhận¹</span><strong id="entryRate">—</strong></div>
+  <div class="entryMetric"><span>Lợi thế giá sớm TB²</span><strong id="entryAverage">—</strong></div>
+  <div class="entryMetric"><span>Sớm hơn trung bình²</span><strong id="entryLead">—</strong></div>
+ </div>
+ <section class="entryList" aria-labelledby="entryListTitle">
+  <div class="entryListHeader"><h2 id="entryListTitle">Cơ hội theo nến M15</h2><span class="entryNote" id="entryCounts"></span></div>
+  <div class="entryTableScroll" role="region" tabindex="0" aria-label="Bảng so sánh giá và thời gian theo từng cơ hội"><table>
+   <thead><tr><th scope="col">Nến M15 · giờ VN</th><th scope="col">Mã / Chiều</th><th scope="col">Ngưỡng OCC</th><th scope="col">Vượt ngưỡng lần đầu</th><th scope="col">M15 xác nhận</th><th scope="col">Lợi thế giá sớm</th><th scope="col">Kết quả</th></tr></thead>
+   <tbody id="entryRows" aria-busy="true"><tr><td class="entryEmpty" colspan="7">Đang tải dữ liệu…</td></tr></tbody>
+  </table></div>
+  <div class="entryPager"><span id="entryFeed" class="entryNote" role="status"></span><span id="entryUpdated" class="entryNote"></span><nav aria-label="Trang so sánh"><button type="button" id="entryPrev" disabled>Trước</button><span id="entryPage" class="entryNote"></span><button type="button" id="entryNext" disabled>Sau</button></nav></div>
+ </section>
+ <p class="entryNote">¹ Tỷ lệ tín hiệu sớm còn hiệu lực khi M15 đóng, chỉ tính các nến đã quan sát đầy đủ. ² Tính trên các cặp có cả hai giá. Số dương nghĩa là mua thấp hơn với LONG hoặc bán cao hơn với SHORT. 1 bp = 0,01%. Đây là giá tham chiếu trước phí và trượt giá.</p>
+</section>
 <section id="unifiedPositions" class="portfolioTable">
  <strong>Vị thế & AUTO · Tất cả mã</strong><span id="unifiedPortfolioSummary" class="small" style="float:right">Đang đồng bộ Binance…</span>
  <div class="scroll"><table><thead><tr><th>Coin</th><th>AUTO</th><th>Chiều</th>
@@ -2444,6 +2497,117 @@ const unifiedUI=(()=>{
  }
  by('openBotActivity').onclick=()=>{dialog.showModal();load();};by('closeBotActivity').onclick=()=>dialog.close();
  by('refreshBotActivity').onclick=load;symbol.onchange=load;filter.onchange=load;setInterval(load,5000);
+})();
+</script>
+<script id="entryComparisonControls">
+(()=>{
+ const el=id=>document.getElementById(id);
+ const tradeTab=el('liveTradeTab'),comparisonTab=el('entryComparisonTab');
+ const tradePanel=el('liveTradePanel'),panel=el('entryComparisonPanel');
+ const symbol=el('entrySymbol'),days=el('entryDays');
+ const statusLabels={PENDING:'Chờ đóng M15',CONFIRMED:'M15 đã xác nhận',WITHDRAWN:'Vượt rồi rút lại',CONFIRMED_ONLY:'Chỉ có điểm M15',INCOMPLETE:'Thiếu dữ liệu'};
+ const number=new Intl.NumberFormat('vi-VN',{maximumFractionDigits:2});
+ const price=new Intl.NumberFormat('en-US',{maximumSignificantDigits:12});
+ const dateVN=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'2-digit',month:'2-digit',year:'numeric'});
+ const clockVN=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+ let page=1,request=null;
+ function asPrice(value){return Number.isFinite(value)?price.format(value):'—';}
+ function basisPoints(value){return Number.isFinite(value)?(value>0?'+':'')+number.format(value)+' bp':'—';}
+ function leadTime(ms){
+  if(!Number.isFinite(ms))return '—';
+  if(ms<1000)return number.format(ms)+' ms';
+  const seconds=Math.floor(ms/1000),minutes=Math.floor(seconds/60);
+  return minutes?minutes+' phút '+seconds%60+' giây':seconds+' giây';
+ }
+ function signedColor(node,value){node.classList.toggle('positive',value>0);node.classList.toggle('negative',value<0);}
+ function cell(row,value,detail){
+  const td=document.createElement('td');td.textContent=value;
+  if(detail){const sub=document.createElement('small');sub.textContent=detail;td.append(sub);}
+  row.append(td);return td;
+ }
+ function empty(message){
+  const tr=document.createElement('tr'),td=cell(tr,message);td.colSpan=7;td.className='entryEmpty';el('entryRows').replaceChildren(tr);
+ }
+ function renderRows(rows){
+  if(!rows.length){empty('Chưa ghi nhận cơ hội OCC trong khoảng đã chọn. Dữ liệu bắt đầu từ lúc server quan sát luồng giá.');return;}
+  const list=document.createDocumentFragment();
+  for(const item of rows){
+   const tr=document.createElement('tr');
+   cell(tr,dateVN.format(item.barTime),clockVN.format(item.barTime));
+   const market=cell(tr,item.symbol,item.side);market.lastChild.classList.add('entryDirection',item.side==='LONG'?'positive':'negative');
+   cell(tr,asPrice(item.triggerPrice));
+   cell(tr,asPrice(item.earlyPrice),Number.isFinite(item.earlyTime)?clockVN.format(item.earlyTime):'');
+   cell(tr,asPrice(item.confirmedPrice),Number.isFinite(item.confirmedTime)?clockVN.format(item.confirmedTime):'');
+   const gain=cell(tr,basisPoints(item.improvementBps),Number.isFinite(item.leadMs)?'Sớm '+leadTime(item.leadMs):'');
+   signedColor(gain,item.improvementBps);
+   const state=cell(tr,statusLabels[item.status]||'Chưa rõ');state.className='entryState';state.dataset.state=item.status;
+   list.append(tr);
+  }
+  el('entryRows').replaceChildren(list);
+ }
+ function renderReport(report){
+  const summary=report.summary;
+  el('entryMatched').textContent=summary.matched;el('entryWithdrawn').textContent=summary.withdrawn;
+  el('entryRate').textContent=Number.isFinite(summary.confirmationRate)?number.format(summary.confirmationRate)+'%':'—';
+  el('entryAverage').textContent=basisPoints(summary.averageImprovementBps);signedColor(el('entryAverage'),summary.averageImprovementBps);
+  el('entryLead').textContent=leadTime(summary.averageLeadMs);
+  el('entryCounts').textContent=report.total+' cơ hội · '+summary.pending+' chờ đóng · '+summary.confirmedOnly+' chỉ có M15 · '+summary.incomplete+' thiếu dữ liệu';
+  const known=new Set([...symbol.options].map(option=>option.value));
+  for(const ticker of report.symbols){if(!known.has(ticker))symbol.add(new Option(ticker,ticker));}
+  renderRows(report.rows);page=report.page;
+  const pages=Math.max(1,Math.ceil(report.total/report.pageSize));
+  el('entryPage').textContent='Trang '+page+' / '+pages;el('entryPrev').disabled=page<=1;el('entryNext').disabled=page>=pages;
+  const live=report.liveSymbols;
+  const feed=symbol.value==='ALL'?(live.length?'Đang nhận giá '+live.length+' mã':'Đang chờ luồng giá'):live.includes(symbol.value)?'Đang nhận giá '+symbol.value:'Đang chờ luồng giá '+symbol.value;
+  const status=el('entryFeed');status.classList.remove('negative');
+  if(status.textContent!==feed)status.textContent=feed;
+  el('entryUpdated').textContent=Number.isFinite(report.updatedAt)?'Cập nhật '+clockVN.format(report.updatedAt):'';
+ }
+ async function loadReport(){
+  if(panel.hidden||document.hidden||request)return;
+  const controller=new AbortController();request=controller;
+  try{
+   const params=new URLSearchParams({symbol:symbol.value,days:days.value,page:String(page)});
+   const response=await fetch('/api/entry-comparison?'+params,{cache:'no-store',signal:controller.signal});
+   const report=await response.json();
+   if(!response.ok)throw Error(report.error||'Không đọc được dữ liệu');
+   if(request===controller)renderReport(report);
+  }catch(error){
+   if(request===controller){
+    el('entryFeed').classList.add('negative');el('entryFeed').textContent='Chưa cập nhật được bảng · '+error.message;
+    if(el('entryRows').getAttribute('aria-busy')==='true')empty('Chưa tải được dữ liệu. Bảng sẽ tự thử lại.');
+   }
+  }finally{
+   if(request===controller){request=null;el('entryRows').removeAttribute('aria-busy');}
+  }
+ }
+ function cancelRequest(){request?.abort();request=null;}
+ function refreshView(nextPage){
+  cancelRequest();page=nextPage;
+  for(const id of ['entryMatched','entryWithdrawn','entryRate','entryAverage','entryLead'])el(id).textContent='—';
+  signedColor(el('entryAverage'),null);el('entryCounts').textContent='';el('entryUpdated').textContent='';el('entryPage').textContent='';
+  el('entryPrev').disabled=el('entryNext').disabled=true;
+  el('entryRows').setAttribute('aria-busy','true');empty('Đang tải dữ liệu…');
+  el('entryFeed').classList.remove('negative');el('entryFeed').textContent='';loadReport();
+ }
+ function selectTab(showComparison){
+  tradePanel.hidden=showComparison;panel.hidden=!showComparison;
+  for(const tab of [tradeTab,comparisonTab]){
+   const selected=showComparison===(tab===comparisonTab);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+  }
+  if(showComparison)loadReport();else cancelRequest();
+ }
+ for(const tab of [tradeTab,comparisonTab]){
+  tab.onclick=()=>selectTab(tab===comparisonTab);
+  tab.onkeydown=event=>{
+   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+   event.preventDefault();const next=event.key==='Home'?tradeTab:event.key==='End'?comparisonTab:tab===tradeTab?comparisonTab:tradeTab;
+   selectTab(next===comparisonTab);next.focus();
+  };
+ }
+ symbol.onchange=days.onchange=()=>refreshView(1);el('entryPrev').onclick=()=>refreshView(page-1);el('entryNext').onclick=()=>refreshView(page+1);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelRequest();else loadReport();});
+ setInterval(loadReport,5000);
 })();
 </script>
 <script id="serverLifecycleControls">

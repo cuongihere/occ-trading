@@ -102,6 +102,15 @@ test('supervised restart authenticates the request and holds the data lock until
  assert.deepEqual(history.candles,[]);assert.equal(history.earliestTime,null);
  assert.equal(history.live,false);assert.ok(Number.isInteger(history.serverTime));
  assert.equal((await fetch(url+'/api/unified/second-candles?symbol=BTCUSDT&since=oops')).status,409);
+ const comparison=await fetch(url+'/api/entry-comparison');
+ assert.equal(comparison.status,200);
+ const observations=await comparison.json();
+ assert.equal(observations.days,1);assert.equal(observations.total,0);
+ assert.deepEqual(observations.symbols,['BTCUSDT']);assert.deepEqual(observations.liveSymbols,[]);
+ assert.equal(observations.summary.confirmationRate,null);
+ assert.equal((await fetch(url+'/api/entry-comparison?days=-1')).status,400);
+ assert.equal((await fetch(url+'/api/entry-comparison?symbol=bad')).status,400);
+ assert.equal((await fetch(url+'/api/entry-comparison',{method:'POST'})).status,405);
  const stream=await fetch(url+'/api/unified/quote-stream?symbol=BTCUSDT');
  assert.match(stream.headers.get('content-type'),/text\/event-stream/);
  const reader=stream.body.getReader();

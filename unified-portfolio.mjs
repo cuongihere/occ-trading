@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {BrowserFutures} from './futures-browser-service.mjs';
 import {OCCSignalEngine} from './occ-signal-engine.mjs';
+import {EntryComparisonMarket} from './entry-comparison-market.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {validateLiveConfig} from './futures-sizing.mjs';
@@ -25,7 +26,7 @@ const sharedReadOnlyVault=btc=>({
  save:()=>{},delete:()=>{}
 });
 export class UnifiedPortfolio{
- constructor({dataDir,btc,clock=Date.now,monotonicClock=()=>performance.now(),publicGet=null,onMarketQuote=()=>{},feedFactory=callbacks=>new BinanceFeed(callbacks)}){
+ constructor({dataDir,btc,clock=Date.now,monotonicClock=()=>performance.now(),publicGet=null,onMarketQuote=()=>{},entryComparisons=null,feedFactory=callbacks=>new BinanceFeed(callbacks)}){
   if(!btc||!btc.symbol||btc.symbol!=='BTCUSDT')throw Error('Canonical BTC executor required');
   this.dir=resolve(dataDir);this.file=resolve(this.dir,'unified-symbols.json');
   this.btc=btc;this.clock=clock;this.monotonicClock=monotonicClock;
@@ -33,6 +34,7 @@ export class UnifiedPortfolio{
   this.peers=new Map();this.engines=new Map();this.marketCache=null;this.marketAt=0;
   this.pnlArchives=new Map();
   this.onMarketQuote=onMarketQuote;this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
+  this.entryComparisons=entryComparisons;this.comparisonMarkets=new Map();
   this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
   this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();this.watchRetries=new WeakMap();
@@ -124,9 +126,16 @@ export class UnifiedPortfolio{
   if(!this.get(symbol))throw Error('Unknown market symbol');
   this.feeds.set(symbol,feed);this.engines.set(symbol,engine);this.marketQuotes.set(symbol,quote);
  }
+ comparisonMarket(symbol){
+  if(!this.comparisonMarkets.has(symbol)){
+   this.comparisonMarkets.set(symbol,new EntryComparisonMarket(symbol,this.entryComparisons,()=>this.engines.get(symbol)));
+  }
+  return this.comparisonMarkets.get(symbol);
+ }
  startFeed(symbol){
   if(!this.peers.has(symbol)||this.feeds.has(symbol))return;
   const quote=new BtcMarketQuote({symbol,clock:this.clock,maxAgeMs:PEER_QUOTE_MAX_AGE_MS});
+  const comparison=this.comparisonMarket(symbol);
   let feed;
   const current=()=>this.feeds.get(symbol)===feed;
   feed=this.feedFactory({symbol,clock:this.clock,
@@ -136,6 +145,7 @@ export class UnifiedPortfolio{
     const engine=this.engines.get(symbol);
     if(engine){engine.setHealthy(state.state==='live');engine.setRunning(engine.ready&&state.state==='live');}
     this.log(symbol,'FEED_STATUS',state.state+' · '+state.message);
+    comparison.notify('status',state.state==='live',feed.now?.()??this.clock());
    },
    onReady:data=>{
     if(!current())return;
@@ -144,12 +154,19 @@ export class UnifiedPortfolio{
     engine.setHealthy(false);engine.setRunning(false);this.engines.set(symbol,engine);
     this.log(symbol,'WARMUP','Đã đồng bộ nến; chờ WebSocket trực tiếp. Không giao dịch nến lịch sử.');
    },
-   onTrade:trade=>{if(current()&&quote.updateTrade(trade))this.onMarketQuote(symbol);},
+   onTrade:trade=>{
+    if(!current())return;
+    if(quote.updateTrade(trade))this.onMarketQuote(symbol);
+    if(feed.healthy())comparison.notify('trade',trade);
+   },
+   onH4Open:(bar,now)=>{if(current())comparison.notify('open',bar,now);},
    onMark:mark=>{if(current()&&quote.updateMark(mark))this.onMarketQuote(symbol);},
    onCandle:(bar,opts)=>{
     if(!current())return;
     const engine=this.engines.get(symbol);if(!engine?.ready)return;
-    const signal=engine.onCandle(bar,{...opts,live:opts.live===true&&feed.healthy()});
+    const live=opts.live===true&&feed.healthy();
+    const previousBar=engine.lastCandleTime;
+    const signal=engine.onCandle(bar,{...opts,live});
     this.lastScanAt=this.clock();
     if(signal){
      const generation=feed.generation;
@@ -158,6 +175,7 @@ export class UnifiedPortfolio{
       ()=>quote.snapshot({healthy:feed.healthy(),state:feed.state}))
       .catch(e=>this.log(symbol,'SIGNAL_ERROR',e.message));
     }
+    if(engine.lastCandleTime!==previousBar)comparison.notify('close',bar,signal,live,opts.observedAt);
    }
   });
   this.feeds.set(symbol,feed);this.marketQuotes.set(symbol,quote);
@@ -168,6 +186,8 @@ export class UnifiedPortfolio{
   this.feedsStarted=false;
   const feeds=[...this.feeds.values()];this.feeds.clear();
   for(const feed of feeds)feed.disconnect();
+  for(const comparison of this.comparisonMarkets.values())comparison.release();
+  this.comparisonMarkets.clear();
   this.engines.clear();
   for(const symbol of this.marketQuotes.keys())this.onMarketQuote(symbol);
   this.marketQuotes.clear();
@@ -275,6 +295,7 @@ export class UnifiedPortfolio{
   }
   assertRemovable();await verifyFlat();assertRemovable();
   s.close();const feed=this.feeds.get(symbol);this.feeds.delete(symbol);feed?.disconnect();
+  this.comparisonMarkets.get(symbol)?.release();this.comparisonMarkets.delete(symbol);
   this.peers.delete(symbol);this.engines.delete(symbol);this.marketQuotes.delete(symbol);this.lastSignals.delete(symbol);
   this.rows=this.rows.filter(x=>x.symbol!==symbol);this.persist();
   this.onMarketQuote(symbol);

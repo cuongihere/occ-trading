@@ -1,5 +1,13 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## So sánh vào lệnh
+
+Mở tab **So sánh vào lệnh** để đối chiếu hai cách vào cùng mã, cùng chiều trong cùng nến M15. Cột vào sớm dùng giá giao dịch Binance đầu tiên thỏa điều kiện OCC trong nến. Cột M15 dùng giá đóng của nến khi bộ OCC đang chạy xác nhận giao cắt. Mỗi chiều được ghi tối đa một lần trong một nến, kể cả khi giá cắt qua lại nhiều lần.
+
+Chênh lệch dương nghĩa là vào sớm có giá tham chiếu tốt hơn (mua thấp hơn cho LONG, bán cao hơn cho SHORT). Một điểm cơ bản, viết tắt là bp, bằng 0,01%. Tỷ lệ được M15 xác nhận lấy số tín hiệu sớm được xác nhận chia cho tổng số tín hiệu sớm đã có kết luận. Chênh lệch giá và thời gian vào sớm trung bình chỉ tính trên các cặp có đủ hai giá. Các số này chưa tính phí, trượt giá hay khả năng khớp LIMIT.
+
+Server thu thập từ luồng giá công khai của các mã trong app, kể cả khi AUTO tắt hoặc bạn đang xem tab khác. Khi vừa khởi động hoặc kết nối lại giữa nến, app đợi nến đầy đủ kế tiếp để ghi lần vượt ngưỡng đầu tiên. Tab vẫn có thể ghi riêng tín hiệu M15. Mẫu bị gián đoạn được giữ riêng và loại khỏi thống kê so sánh. Lịch sử được lưu trong `data/entry-comparison.sqlite`; bộ lọc mặc định hiển thị 1 ngày. Tab chỉ đọc dữ liệu và không gửi lệnh.
+
 ## Theo dõi giá và nến 1 giây
 
 Trên biểu đồ của mã đang xem, chọn **Khung nến → 1 giây** để theo dõi hai phút gần nhất. OCC ghép giá mở, cao, thấp và đóng của mỗi giây từ các giao dịch Binance gửi qua WebSocket, theo thời gian khớp trên sàn. Biểu đồ cập nhật mỗi giây khi đang xem. Giây thiếu dữ liệu được để trống. Sau khi mở lại server, lịch sử giây bắt đầu tích lũy lại từ các giao dịch mới nhận.

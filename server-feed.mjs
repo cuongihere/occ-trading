@@ -117,7 +117,13 @@ export class BinanceFeed {
       if(live) this.cb.onTrade?.({symbol:this.symbol,price,time,id,receivedAt,exchangeAt:eventTime});
     } else if(d.e==='kline') {
       this.lastMarketTime=eventTime;
-      const k=d.k; if (!k || k.i!=='15m' || k.x !== true) return;
+      const k=d.k; if (!k || k.i!=='15m') return;
+      // The first M15 of each H4 carries its official opening price even
+      // before it closes. Only the read-only comparison consumes this event.
+      const openingTime=Number(k.t),open=Number(k.o);
+      if(Number.isSafeInteger(openingTime)&&openingTime%14400000===0&&Number.isFinite(open)&&open>0)
+        this.cb.onH4Open?.({time:openingTime,open},this.now());
+      if(k.x !== true) return;
       const time=Number(k.t); if(time<=this.lastClosed) return;
       if(time!==this.lastClosed+M15) { this.reconnect('Phát hiện thiếu nến M15.'); return; }
       if(Number(k.T)>=this.now()) return;

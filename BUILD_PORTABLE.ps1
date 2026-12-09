@@ -13,6 +13,7 @@ $files = @(
     'CHECK_BINANCE_WINDOWS.bat','CHECK_BINANCE.ps1','CHECK_BINANCE.mjs','binance-account.mjs','binance-live-stats.mjs','occ-pnl-worker.mjs','futures-live-history.mjs','BINANCE_API_SETUP.md',
     'futures-transport.mjs','futures-sizing.mjs','futures-symbol-filters.mjs','futures-order-plan.mjs','futures-lifecycle.mjs','futures-protection-plan.mjs','futures-protection-orchestrator.mjs','futures-protection-checkpoint.mjs','futures-browser-service.mjs','futures-symbol-auto.mjs','futures-adopt-position.mjs','futures-adopt-exits.mjs','futures-adopt-market.mjs','futures-adopt-pending.mjs','futures-limit-entry.mjs','futures-protection-repair.mjs','futures-auto-reconcile.mjs','futures-protective-close.mjs','futures-reversal-recovery.mjs','futures-step-stop.mjs','futures-managed-stop.mjs','futures-closed-checkpoint.mjs','futures-flat-proof.mjs','futures-credential-vault.mjs','futures-position-analysis.mjs','futures-compact-pnl.mjs','futures-manual-exit.mjs','FUTURES_EXECUTION_STATUS.md',
     'server.mjs','server-feed.mjs','unified-portfolio.mjs','btc-market-quote.mjs','market-quote-stream.mjs','second-candles.mjs','futures-chart-compare.mjs','futures-chart-lifecycle.mjs','occ-signal-engine.mjs','occ-square-scanner.mjs','square-publisher.mjs','square-chart-render.mjs',
+    'entry-comparison.mjs','entry-comparison-market.mjs','entry-comparison-service.mjs','entry-comparison-store.mjs',
     'BINANCE_UI_PREVIEW.html','OCC_COMPARE.html','OCC_TV_WIDGET.html','package.json','README.md','README_VI.md',
     'RUNTIME_SOURCE.txt','PORTABLE_BUILD.md'
 )

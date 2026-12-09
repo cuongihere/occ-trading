@@ -1,6 +1,7 @@
 // Production-only causal OCC signal engine for Binance USDT perpetuals.
 // No paper positions, balances, simulated fills, funding or strategy order execution.
 export const M15=900000,H4=14400000;
+const crossoverPrice=(open,baseOpen,baseClose)=>open+7*(baseOpen-baseClose);
 const barOf=b=>Array.isArray(b)?{time:+b[0],open:+b[1],close:+b[4],closeTime:+b[6]}:
  {time:+b.time,open:+b.open,close:+b.close,closeTime:+b.closeTime};
 export function smma(values,length=8){
@@ -20,6 +21,15 @@ export class OCCSignalEngine{
  }
  setHealthy(yes){this.healthy=Boolean(yes);}
  setRunning(yes){if(yes&&!this.ready)throw Error('Warmup required');this.running=Boolean(yes);}
+ // Read-only intrabar reference. At the H4 boundary the first official M15
+ // open is required, and the prior M15 must already have advanced the engine.
+ comparisonBasis(barTime,opening){
+  if(!this.ready||this.previous===null||barTime!==this.lastCandleTime+M15)return null;
+  const h4Time=Math.floor(barTime/H4)*H4;
+  const h4=this.currentH4?.time===h4Time?this.currentH4:opening;
+  if(h4?.time!==h4Time||!Number.isFinite(h4.open)||h4.open<=0)return null;
+  return {barTime,previous:this.previous,triggerPrice:crossoverPrice(h4.open,this.baseOpen,this.baseClose)};
+ }
  warmup(h4candles,m15candles,now=Date.now()){
   const h=h4candles.map(barOf).filter(b=>b.time<=now).sort((a,b)=>a.time-b.time);
   const m=m15candles.map(barOf).filter(b=>b.closeTime<now).sort((a,b)=>a.time-b.time);
@@ -55,7 +65,7 @@ export class OCCSignalEngine{
   const openSeries=(this.baseOpen*7+this.currentH4.open)/8;
   const closeSeries=(this.baseClose*7+b.close)/8;
   const diff=closeSeries-openSeries;
-  const triggerPrice=this.currentH4.open+7*(this.baseOpen-this.baseClose);
+  const triggerPrice=crossoverPrice(this.currentH4.open,this.baseOpen,this.baseClose);
   const side=this.previous!==null?
    (diff>0&&this.previous<=0?'LONG':diff<0&&this.previous>=0?'SHORT':null):null;
   this.history.push({time:b.time,closeTime:b.closeTime,close:b.close,openSeries,closeSeries});

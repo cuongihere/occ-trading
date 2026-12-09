@@ -20,13 +20,13 @@ const asCandle=b=>({time:b[0],open:Number(b[1]),close:Number(b[4]),closeTime:b[6
 const h4=Array.from({length:36},(_,i)=>bar(start+(i-32)*H4,H4));
 const history=Array.from({length:50},(_,i)=>bar(start+i*M15,M15));
 
-async function fixture(t,{symbols=['XAUUSDT'],onMarketQuote}={}){
+async function fixture(t,{symbols=['XAUUSDT'],onMarketQuote,entryComparisons}={}){
  const dir=mkdtempSync(join(tmpdir(),'occ-realtime-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  let now=history.at(-1)[6]+1000;
  const created=new Map(),entries=[];
  const btc=new BrowserFutures({dataDir:dir,credentialVault:vault()});
- const p=new UnifiedPortfolio({dataDir:dir,btc,clock:()=>now,onMarketQuote,
+ const p=new UnifiedPortfolio({dataDir:dir,btc,clock:()=>now,onMarketQuote,entryComparisons,
   publicGet:async(path,params={})=>{
    if(path==='/fapi/v1/exchangeInfo')return {symbols:symbols.map(symbol=>({
     symbol,contractType:'TRADIFI_PERPETUAL',status:'TRADING',quoteAsset:'USDT',marginAsset:'USDT'
@@ -81,6 +81,31 @@ test('Peer market feeds start and warm while every AUTO remains OFF',async t=>{
   assert.equal(p.get(symbol).armed,false);
  }
  assert.equal(entries.length,0);
+});
+
+test('Early comparison observes each public feed and a failed observer cannot affect AUTO',async t=>{
+ const events=new Map(),released=[];
+ const entryComparisons={forSymbol(symbol){
+  const seen=[];events.set(symbol,seen);
+  return {resume:now=>seen.push(['resume',now]),interrupt:()=>seen.push(['gap']),skip:()=>{},
+   trade:(trade,basis)=>seen.push(['trade',trade,basis]),
+   close:(bar,signal)=>{seen.push(['close',bar,signal]);if(symbol==='XAUUSDT')throw Error('test observer failure');}};
+ },release:symbol=>released.push(symbol)};
+ t.mock.method(console,'error',()=>{});
+ const {p,prime,emit,entries}=await fixture(t,{symbols:['XAUUSDT','XAGUSDT'],entryComparisons});
+ p.startFeeds();prime('XAUUSDT');prime('XAGUSDT');
+ for(const [symbol,seen] of events){
+  assert.equal(seen[0][0],'resume');
+  assert.equal(seen[1][0],'trade');assert.equal(seen[1][1].symbol,symbol);
+  assert.equal(seen[1][2].triggerPrice,100);
+ }
+ p.get('XAUUSDT').armed=true;
+ emit('XAUUSDT',50,103);emit('XAGUSDT',50,101);await p.lock;
+ assert.deepEqual(entries.map(e=>e.symbol),['XAUUSDT']);
+ assert.equal(events.get('XAUUSDT').find(e=>e[0]==='close')[2].side,'LONG');
+ assert.equal(events.get('XAGUSDT').find(e=>e[0]==='close')[2].side,'LONG');
+ p.stopFeeds();
+ assert.deepEqual(released.sort(),['XAGUSDT','XAUUSDT']);
 });
 
 test('AUTO cannot arm a peer until its candle engine and live feed are ready',async t=>{

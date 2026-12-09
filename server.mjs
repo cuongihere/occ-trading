@@ -11,6 +11,7 @@ import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {MarketQuoteStream} from './market-quote-stream.mjs';
+import {EntryComparisons} from './entry-comparison-service.mjs';
 import {readLiveReport} from './binance-live-stats.mjs';
 import {buildOCCChartComparison,projectVerifiedChartPosition,readVerifiedChartHistory} from './futures-chart-compare.mjs';
 import {BrowserFutures} from './futures-browser-service.mjs';
@@ -41,9 +42,11 @@ const lock=new DatabaseSync(resolve(dir,'runner-lock.sqlite'));
 try{lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS lock_owner(id INTEGER);');}
 catch{console.error('Another OCC Futures process owns this data directory.');process.exit(1);}
 const browserFutures=new BrowserFutures({dataDir:dir});
+const entryComparisons=new EntryComparisons(dir);
 const quoteStream=new MarketQuoteStream(symbol=>portfolio.marketSnapshot(symbol));
-const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,onMarketQuote:symbol=>quoteStream.publish(symbol)});
+const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,entryComparisons,onMarketQuote:symbol=>quoteStream.publish(symbol)});
 const liveSignalEngine=new OCCSignalEngine();
+const btcComparison=portfolio.comparisonMarket('BTCUSDT');
 const btcMarketQuote=new BtcMarketQuote();
 const square=new SquarePublisher({dataDir:dir,fetchKlines:async({symbol='BTCUSDT',filledAt,limit=96})=>{
  if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol))throw Error('Invalid public USD-M chart symbol');
@@ -77,6 +80,7 @@ function statusEvent(s){
  if(s.state!=='live')liveSignalEngine.setRunning(false);
  else if(liveSignalEngine.ready)liveSignalEngine.setRunning(true);
  browserFutures.log('FEED_STATUS',s.state+' · '+s.message);
+ btcComparison.notify('status',s.state==='live',feed.now());
  console.log(new Date().toISOString(),s.state,s.message);
 }
 const feed=new BinanceFeed({
@@ -86,6 +90,7 @@ const feed=new BinanceFeed({
   liveSignalEngine.setHealthy(false);liveSignalEngine.setRunning(false);
  },
  onCandle(bar,opts){
+  const previousBar=liveSignalEngine.lastCandleTime;
   const signal=liveSignalEngine.onCandle(bar,opts);
   if(signal&&opts.live){
    const generation=feed.generation;
@@ -93,8 +98,13 @@ const feed=new BinanceFeed({
     ()=>btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}))
     .catch(e=>console.error('Futures AUTO:',e.message));
   }
+  if(liveSignalEngine.lastCandleTime!==previousBar)btcComparison.notify('close',bar,signal,opts.live,opts.observedAt);
  },
- onTrade(t){if(btcMarketQuote.updateTrade(t))quoteStream.publish('BTCUSDT');},
+ onTrade(t){
+  if(btcMarketQuote.updateTrade(t))quoteStream.publish('BTCUSDT');
+  if(feed.healthy())btcComparison.notify('trade',t);
+ },
+ onH4Open:(bar,now)=>btcComparison.notify('open',bar,now),
  onMark(m){if(btcMarketQuote.updateMark(m))quoteStream.publish('BTCUSDT');}
 });
 portfolio.attachMarket('BTCUSDT',{feed,engine:liveSignalEngine,quote:btcMarketQuote});
@@ -369,6 +379,24 @@ async function handleRequest(req,res){
    res.writeHead(503);return res.end(JSON.stringify({error:'Chưa đọc được đầy đủ lịch sử khớp lệnh OCC.'}));
   }
  }
+ if(new URL(req.url,'http://localhost').pathname==='/api/entry-comparison'){
+  res.setHeader('Content-Type','application/json;charset=utf-8');
+  const params=new URL(req.url,'http://localhost').searchParams;
+  const symbol=params.get('symbol')??'ALL',days=Number(params.get('days')??'1'),page=Number(params.get('page')??'1');
+  if((symbol!=='ALL'&&!validSymbol(symbol))||!CHART_DAYS.has(days)||!Number.isSafeInteger(page)||page<1){
+   res.writeHead(400);return res.end(JSON.stringify({error:'Bộ lọc mã, thời gian hoặc số trang không hợp lệ.'}));
+  }
+  try{
+   const result=await entryComparisons.read({symbol,days,page});
+   const watched=[...portfolio.sessions().keys()];
+   result.symbols=[...new Set([...watched,...result.symbols])].sort();
+   result.liveSymbols=watched.filter(s=>portfolio.marketStatus(s).ready);
+   return res.end(JSON.stringify(result));
+  }catch(error){
+   console.error('OCC entry comparison:',error.message);
+   res.writeHead(503);return res.end(JSON.stringify({error:'Chưa đọc được dữ liệu so sánh vào lệnh.'}));
+  }
+ }
  if(new URL(req.url,'http://localhost').pathname==='/api/unified/status'){
   res.setHeader('Content-Type','application/json;charset=utf-8');
   return res.end(JSON.stringify(portfolio.status()));
@@ -494,6 +522,7 @@ async function finishShutdown(state,acknowledged){
  // Transport.close only forgets in-memory credentials. In particular, do not
  // call disableAll/disconnect: a resting LIMIT can require a signed cancel.
  for(const session of portfolio.sessions().values())session.api?.close();
+ await entryComparisons.close();
  lock.close();
  if(state==='restarting'&&process.env.OCC_SUPERVISED!=='1'){
   // The portable launcher handles its own children. With plain `node server.mjs`
