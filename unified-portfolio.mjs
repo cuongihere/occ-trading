@@ -3,12 +3,14 @@
 // All futures mutations remain opt-in, symbol-scoped and fail-closed.
 import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {createHash} from 'node:crypto';
 import {BrowserFutures} from './futures-browser-service.mjs';
 import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
 import {validateLiveConfig} from './futures-sizing.mjs';
 import {LiveStatsLedger,listOCCLedgers} from './binance-live-stats.mjs';
+import {activateSymbol,maintainAdoptedOrders} from './futures-symbol-auto.mjs';
 import {syncOCCPnlHistory} from './futures-live-history.mjs';
 
 const MARKET='https://fapi.binance.com';
@@ -32,7 +34,7 @@ export class UnifiedPortfolio{
   this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
   this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
-  this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();
+  this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();this.watchRetries=new WeakMap();
   this.lastScanAt=null;this.events=[];this.configError=null;
   const saved=existsSync(this.file)?JSON.parse(readFileSync(this.file,'utf8')):{symbols:[]};
   if(!Array.isArray(saved.symbols)||saved.symbols.length>MAX_ADDITIONAL_SYMBOLS)
@@ -233,7 +235,7 @@ export class UnifiedPortfolio{
   if(!s)throw Error('Không có coin trong danh sách');
   const api=s.api;
   const assertRemovable=()=>{
-   if(this.peers.get(symbol)!==s||s.armed||s.busy||s.pendingLimit||s.activeProtection||s.previousProtection||s.halted)
+   if(this.peers.get(symbol)!==s||s.armed||s.autoEnableRequest||s.busy||s.pendingLimit||s.adoptedEntries||s.activeProtection||s.previousProtection||s.halted)
     throw Error('Coin có vị thế hoặc checkpoint chưa đối soát; không được xóa');
    if(!api||s.api!==api)throw Error('Phải kết nối và xác minh Binance trước khi xóa coin');
   };
@@ -289,27 +291,22 @@ export class UnifiedPortfolio{
   this.lock=task.catch(()=>{});
   return task;
  }
- async connectPeers(onConnected){
+ async connectPeer(peer){
   const source=this.btc.api;
-  if(!source?.key||!source?.secret)throw Error('Kết nối API Futures trên BTC trước');
+  if(!source?.key||!source?.secret)throw Error('Cần kết nối Binance Futures');
+  if(peer.connecting)throw Error(peer.symbol+' đang xác minh kết nối API');
+  if(peer.api?.key===source.key&&peer.api.secret===source.secret)return;
+  if(peer.armed||peer.busy||(peer.pendingLimit&&peer.api))
+   throw Error(peer.symbol+' chưa thể đổi kết nối API');
+  await peer.connect({apiKey:source.key,apiSecret:source.secret,environment:'production',remember:null});
+ }
+ async connectPeers(onConnected){
   let firstError;
   for(const peer of this.peers.values()){
    try{
-    if(peer.connecting)throw Error(peer.symbol+' đang xác minh kết nối API');
-    if(peer.api&&peer.api.key===source.key&&peer.api.secret===source.secret){
-     if(onConnected)await onConnected(peer);
-     continue;
-    }
-    // A disconnected restarted LIMIT must verify its credentials and exact pending order.
-    if(peer.armed||peer.busy||(peer.pendingLimit&&peer.api))
-     throw Error(peer.symbol+' chưa thể đổi kết nối API');
-    await peer.connect({apiKey:source.key,apiSecret:source.secret,
-     environment:'production',remember:null});
+    await this.connectPeer(peer);
     if(onConnected)await onConnected(peer);
-   }catch(error){
-    // A failed connection must not strand open positions on later symbols.
-    firstError??=error;
-   }
+   }catch(error){firstError??=error;}
   }
   if(firstError)throw firstError;
  }
@@ -337,15 +334,47 @@ export class UnifiedPortfolio{
   if(symbol==='BTCUSDT'&&confirmation!=='CHAP NHAN BTC FUTURES'||
      symbol!=='BTCUSDT'&&confirmation!=='CHAP NHAN '+symbol+' FUTURES')
    throw Error('Chưa xác nhận giao dịch thật '+symbol);
-  if(symbol!=='BTCUSDT')await this.connectPeers();
-  if(!this.marketStatus(symbol).ready)
-   throw Error(symbol+' chưa sẵn sàng: đợi nến và giá WebSocket đồng bộ trước khi bật AUTO');
-  await this.inspectPeers(symbol);
-  if(!this.marketStatus(symbol).ready)throw Error(symbol+' mất đồng bộ thị trường; chưa bật AUTO');
-  await s.arm('CHAP NHAN BTC FUTURES',marketPrice??await this.quote(symbol));
-  if(!this.marketStatus(symbol).ready){s.disarm();throw Error(symbol+' mất đồng bộ trong lúc bật AUTO');}
-  this.log(symbol,'AUTO_ON','Đang theo dõi giao cắt OCC mới');
+  if(s.armed)return this.status();
+  const source=this.btc.api;
+  const savedKey=source?null:this.btc.vault?.load?.()?.apiKey;
+  if(!source&&!savedKey)throw Error('Cần kết nối Binance Futures trước khi bật AUTO '+symbol);
+  const fingerprint=savedKey?createHash('sha256').update(savedKey).digest('hex'):null;
+  const request=s.autoEnableRequest??{source,fingerprint,epoch:s.armEpoch,reason:null,retryAt:0,delay:0};
+  s.autoEnableRequest=request;
+  await this.processEnable(s,request,marketPrice);
   return this.status();
+ }
+ async processEnable(s,request,marketPrice=null){
+  await this.serial(async()=>{
+   const current=()=>this.get(s.symbol)===s&&s.autoEnableRequest===request&&
+    s.armEpoch===request.epoch&&(!request.source||this.btc.api===request.source)&&!this.reconciliationStopped;
+   if(!current()){
+    if(s.autoEnableRequest===request)s.autoEnableRequest=null;
+    return;
+   }
+   const assertCurrent=()=>{if(!current())throw Error('Yêu cầu bật AUTO đã dừng hoặc tài khoản đã đổi');};
+   try{
+    if(!request.source){
+     if(!this.btc.api&&!this.btc.connecting)await this.btc.restoreSavedConnection();
+     assertCurrent();
+     if(!this.btc.api||this.btc.connecting)throw Error(this.btc.error||'Đang kết nối lại tài khoản Binance đã lưu');
+     if(createHash('sha256').update(this.btc.api.key).digest('hex')!==request.fingerprint){
+      s.autoEnableRequest=null;s.log('AUTO_ENABLE_CANCELLED','Tài khoản Binance đã đổi. Bật lại AUTO để xác nhận mã này.');return;
+     }
+     request.source=this.btc.api;
+    }
+    if(s.symbol!=='BTCUSDT')await this.connectPeer(s);
+    assertCurrent();
+    await activateSymbol(s,{assertCurrent,marketReady:()=>this.marketStatus(s.symbol).ready,
+     quote:()=>marketPrice??this.quote(s.symbol)});
+    if(s.autoEnableRequest===request)s.autoEnableRequest=null;
+   }catch(error){
+    if(!current())return;
+    if(request.reason!==error.message)s.log('AUTO_ENABLE_WAIT',s.symbol+' · '+error.message);
+    request.reason=error.message;request.delay=Math.min((request.delay||1250)*2,30000);
+    request.retryAt=this.monotonicClock()+request.delay;
+   }
+  });
  }
  async disable(symbol){
   const s=this.get(symbol);
@@ -359,20 +388,10 @@ export class UnifiedPortfolio{
   if(confirmation!=='CHAP NHAN AUTO TAT CA')throw Error('Cần xác nhận AUTO nhiều coin bằng tiền thật');
   const chosen=[...(this.btcSelected?['BTCUSDT']:[]),...this.rows.filter(r=>r.selected).map(r=>r.symbol)];
   if(!chosen.length)throw Error('Chưa bật AUTO cho coin nào trong danh sách');
-  const newly=[];
-  try{
-   await this.connectPeers();
-   for(const symbol of chosen){
-    const session=this.get(symbol);
-    if(session.armed)continue;
-    await this.enable(symbol,symbol==='BTCUSDT'?'CHAP NHAN BTC FUTURES':'CHAP NHAN '+symbol+' FUTURES',btcPrice&&symbol==='BTCUSDT'?btcPrice:null);
-    newly.push(symbol);
-   }
-   return this.status();
-  }catch(e){
-   for(const symbol of newly)this.get(symbol)?.disarm();
-   throw e;
+  for(const symbol of chosen){
+   await this.enable(symbol,symbol==='BTCUSDT'?'CHAP NHAN BTC FUTURES':'CHAP NHAN '+symbol+' FUTURES',symbol==='BTCUSDT'?btcPrice:null);
   }
+  return this.status();
  }
  async disableAll(){
   const issues=[];
@@ -489,7 +508,7 @@ export class UnifiedPortfolio{
   return this.reconcileSweep;
  }
  runMaintenance(symbol,method){
-  if(!['monitor','pollLimit'].includes(method))throw Error('Unsupported maintenance operation');
+  if(!['monitor','pollLimit','watchEntries'].includes(method))throw Error('Unsupported maintenance operation');
   const key=symbol+':'+method;
   if(this.maintenance.has(key))return this.maintenance.get(key);
   // Only one session operation is queued at a time. Account/history refresh
@@ -498,7 +517,7 @@ export class UnifiedPortfolio{
    const s=this.get(symbol);
    if(!s?.api)return;
    const wasHalted=s.halted;
-   try{return await s[method]();}
+   try{return method==='watchEntries'?await maintainAdoptedOrders(s):await s[method]();}
    finally{
     const retry=this.reconcileRetries.get(s);
     if((!wasHalted&&s.halted)||(s.needsProtectionAudit&&(!retry||this.monotonicClock()>=retry.next)))
@@ -511,8 +530,25 @@ export class UnifiedPortfolio{
   return task;
  }
  async pollLimits(){
-  for(const [symbol,s] of this.sessions())if(s.api&&s.pendingLimit)
-   await this.runMaintenance(symbol,'pollLimit').catch(e=>this.log(symbol,'LIMIT_ERROR',e.message));
+  if(this.pollingEntries)return;
+  this.pollingEntries=true;
+  try{
+   for(const [symbol,s] of this.sessions()){
+    const request=s.autoEnableRequest;
+    if(request&&this.monotonicClock()>=request.retryAt)await this.processEnable(s,request);
+    const retry=this.watchRetries.get(s);
+    if(s.api&&s.adoptedEntries&&(!retry||this.monotonicClock()>=retry.next)){
+     try{await this.runMaintenance(symbol,'watchEntries');this.watchRetries.delete(s);}
+     catch(e){
+      if(e.message!==retry?.message)this.log(symbol,'ADOPT_ENTRY_WAIT',e.message);
+      const delay=Math.min((retry?.delay||1250)*2,30000);
+      this.watchRetries.set(s,{message:e.message,delay,next:this.monotonicClock()+delay});
+     }
+    }
+    if(s.api&&s.pendingLimit)
+     await this.runMaintenance(symbol,'pollLimit').catch(e=>this.log(symbol,'LIMIT_ERROR',e.message));
+   }
+  }finally{this.pollingEntries=false;}
  }
  async monitor(){
   if(this.monitoring)return;
@@ -542,7 +578,7 @@ export class UnifiedPortfolio{
    const signal=this.lastSignals.get(row.symbol);
    const event=signal?.id?s.events.findLast(e=>e.signalId===signal.id):null;
    return {symbol:row.symbol,selected:row.selected,
-    armed:s.armed,connected:snapshot.connected,halted:s.halted,busy:s.busy,
+    armed:s.armed,credentialSaved:snapshot.credentialSaved,autoRequested:!!s.autoEnableRequest,autoWaitReason:s.autoEnableRequest?.reason,adoptedEntries:snapshot.adoptedEntries,connected:snapshot.connected,halted:s.halted,busy:s.busy,
     error:s.error,config:s.config,market:this.marketStatus(row.symbol),
     lastSignal:signal?{...signal,...(event?{status:event.type,message:event.message}:{})}:null,
     pendingLimit:snapshot.pendingLimit,protectedPosition:snapshot.protectedPosition,
@@ -558,6 +594,6 @@ export class UnifiedPortfolio{
    openPositions:rows.filter(x=>Math.abs(Number(x.account?.positionQty||0))>0).length,
    connected:!!this.btc.api,lastScanAt:this.lastScanAt,
    scanning:this.scanning,busy:this.busy,events:this.events.slice(-15),
-   disclaimer:'AUTO mặc định OFF; các vị thế chưa xác minh không được tự nhận quyền quản lý.'};
+   disclaimer:'AUTO khởi động ở trạng thái OFF. Bật từng mã để nhận vị thế và lệnh chờ sau khi Binance xác minh.'};
  }
 }

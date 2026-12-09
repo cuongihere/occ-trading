@@ -198,6 +198,9 @@ test('A restarted pending LIMIT durably records cancel-in-flight and never repea
  await s.signal(signal,true);
  const restored=await restart(s,api);
  assert.equal(restored.pendingLimit.phase,'LIMIT_PENDING');
+ await restored.pollLimit();
+ assert.equal(cancels(state).length,0,'Restart alone keeps the original working order until its deadline');
+ restored.pendingLimit.expiresAt=Date.now()-1;
  let returnStaleNew=false;
  intercept(api,async(request,next)=>{
   if(request.method==='GET'&&request.path==='/fapi/v1/order'&&returnStaleNew)

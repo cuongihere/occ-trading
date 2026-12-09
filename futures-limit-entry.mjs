@@ -129,7 +129,7 @@ async function reconcileAlreadyClosedLimit(s,p,original){
  }
  s.saveIntent({phase:'CLEARED',symbol,orderId:p.orderId,clientId:p.clientId,
   filledQty:qty,reason:'LIMIT_ALREADY_CLOSED',at:Date.now()});
- s.pendingLimit=null;s.limitCancelUncertain=false;
+ s.pendingLimit=null;s.restoredPendingLimit=false;s.limitCancelUncertain=false;
  // Record the verified entry only. The external exit price, cause and P&L
  // must come from real exchange fills, never from this FLAT observation.
  try{s.registerRealOrder({orderId:p.orderId,groupId:p.clientId,
@@ -233,7 +233,7 @@ export function installLimitEntry(BrowserFutures){
     clientId:intent.exitId,role:'CLOSE',side:closeSide(p.side)});}
    catch(e){this.log('HISTORY_FAILED','Đã xác minh đóng LIMIT; chưa ghi lịch sử: '+e.message);}
    this.saveIntent({phase:'CLEARED',at:Date.now()});
-   this.pendingLimit=null;this.limitCancelUncertain=false;
+   this.pendingLimit=null;this.restoredPendingLimit=false;this.limitCancelUncertain=false;
    this.log('LIMIT_PARTIAL_CLOSED','Binance xác nhận '+this.symbol+' FLAT sau lần đóng trước; không gửi MARKET lại');
    return;
   }
@@ -245,7 +245,7 @@ export function installLimitEntry(BrowserFutures){
    throw Error('Binance còn lệnh khác sau khi LIMIT kết thúc');
   if(qty===0){
    if(snap.positionBTC!==0)throw Error('LIMIT không khớp nhưng còn vị thế '+this.symbol);
-   this.pendingLimit=null;this.limitCancelUncertain=false;
+   this.pendingLimit=null;this.restoredPendingLimit=false;this.limitCancelUncertain=false;
    this.saveIntent({phase:'CLEARED',at:Date.now()});
    this.log('LIMIT_EXPIRED','LIMIT không khớp; chỉ xét tín hiệu giao cắt tiếp theo');
    return;
@@ -258,7 +258,7 @@ export function installLimitEntry(BrowserFutures){
    // pending BEFORE protection; failed STOP must not strand an already
    // filled position behind a stale pendingLimit guard.
    this.saveIntent({...p,phase:'LIMIT_FILLED',filledQty:qty});
-   this.pendingLimit=null;this.limitCancelUncertain=false;
+   this.pendingLimit=null;this.restoredPendingLimit=false;this.limitCancelUncertain=false;
    const coordinator=new ProtectionCoordinator({symbol:this.symbol,api:this.api,
     checkpoint:new ProtectionCheckpoint(this.protectionPath),
     settings:this.config,notify:n=>this.log('CRITICAL',n.reason)});
@@ -304,7 +304,7 @@ export function installLimitEntry(BrowserFutures){
   // not the LIMIT reference price or an assumed zero-fee close.
   this.registerRealOrder({orderId:ack.orderId,groupId:p.clientId,
    clientId:exitId,role:'CLOSE',side:closeSide(p.side)});
-  this.pendingLimit=null;this.limitCancelUncertain=false;
+  this.pendingLimit=null;this.restoredPendingLimit=false;this.limitCancelUncertain=false;
   this.saveIntent({phase:'CLEARED',at:Date.now()});
   this.log('LIMIT_PARTIAL_CLOSED','LIMIT '+this.symbol+' khớp '+qty+'; đã chốt reduceOnly, chờ tín hiệu mới');
  };
@@ -364,7 +364,7 @@ export function installLimitEntry(BrowserFutures){
   if(!this.pendingLimit||this.busy||this.connecting||!this.api)return;
   this.busy=true;
   // HALT blocks new entries, not risk management for an already accepted one.
-  try{await this.monitorPendingLimit({cancelNow:this.halted||!this.armed});}
+  try{await this.monitorPendingLimit({cancelNow:!this.restoredPendingLimit&&(this.halted||!this.armed)});}
   catch(e){this.log('LIMIT_MONITOR_ERROR',e.message);}
   finally{this.busy=false;}
  };

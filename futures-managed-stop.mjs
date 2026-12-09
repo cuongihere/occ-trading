@@ -11,7 +11,11 @@ export function recordedProtectionLeg(entry, leg) {
  if (!prefix) return false;
  const repaired = typeof leg.clientId === 'string' && leg.clientId.startsWith(prefix + '-') &&
   new RegExp('^R[0-9a-f]{6}-' + leg.role + '$').test(leg.clientId.slice(prefix.length + 1));
- if (leg.step == null) return repaired || leg.clientId === `${prefix}-${leg.role}`;
+ if (leg.step == null) {
+  const inherited=leg.adopted===true&&Array.isArray(entry.adoption?.exits)&&entry.adoption.exits.some(
+   ref=>ref.role===leg.role&&String(ref.id)===String(leg.id)&&ref.clientId===leg.clientId);
+  return inherited||repaired||leg.clientId===`${prefix}-${leg.role}`;
+ }
  return isSteppedStop(leg) && !!entry.clientPrefix && (repaired || leg.clientId === `${entry.clientPrefix}-SL${leg.step}`) &&
   leg.reduceOnly === true && Number.isFinite(leg.qty) && leg.qty > 0 &&
   Number.isFinite(leg.triggerPrice) && leg.triggerPrice > 0;

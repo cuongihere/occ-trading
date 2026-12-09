@@ -15,6 +15,10 @@ paper fixtures remain only as development/regression tests and are never execute
 3. Dashboard: `http://127.0.0.1:8080/binance`. Live AUTO stays OFF until explicitly enabled.
 4. Preserve `data/` when upgrading. It holds encrypted credentials and live order checkpoints. After copying new application code into the running install, choose **Hệ thống → Khởi động lại server** to reload the same tab. Use **Hệ thống → Tắt app** to stop the server. If the browser keeps the OCC tab open, close it with the tab’s × button. Stop the old version first when replacing the Windows runtime or launcher.
 
+## Taking over existing exchange orders
+
+After restart, enable AUTO on the chosen symbol to manage its existing USDⓈ-M One-way position and working entry orders, including manual trades. OCC uses the verified net position and actual entry price. It retains valid exchange protection, adjusts mismatched exits and follows partial fills. A previously managed position resumes its documented take profits and stepped stop. The UI displays the reason while the request is waiting for exchange data. Fresh entries still require a synchronized market feed.
+
 ## Binance Square (optional)
 
 Binance Square provides a separate posting-only OpenAPI key. Create it in

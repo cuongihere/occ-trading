@@ -84,18 +84,17 @@ test('AUTO cannot arm a peer until its candle engine and live feed are ready',as
  const {p,prime,created}=await fixture(t);
  const peer=p.get('XAUUSDT');
  let arms=0;
- p.connectPeers=async()=>{};p.inspectPeers=async()=>{};
+ p.btc.api={key:'fixture-key',secret:'fixture-secret'};peer.api=p.btc.api;
+ peer.inspect=async()=>({symbol:peer.symbol,canTrade:true,dualSidePosition:false,positionSourcesAgree:true,
+  positionBTC:0,accountPositionBTC:0,openOrders:0,openAlgos:0});
  peer.arm=async()=>{arms++;peer.armed=true;};
- await assert.rejects(()=>p.enable('XAUUSDT','CHAP NHAN XAUUSDT FUTURES'));
- assert.equal(arms,0);
- await p.startFeeds();
- await assert.rejects(()=>p.enable('XAUUSDT','CHAP NHAN XAUUSDT FUTURES'));
- assert.equal(arms,0);
- prime();created.get('XAUUSDT').live=false;
- await assert.rejects(()=>p.enable('XAUUSDT','CHAP NHAN XAUUSDT FUTURES'));
- assert.equal(arms,0);
- created.get('XAUUSDT').live=true;
  await p.enable('XAUUSDT','CHAP NHAN XAUUSDT FUTURES');
+ assert.equal(arms,0);assert.ok(peer.autoEnableRequest);
+ await p.startFeeds();
+ prime();created.get('XAUUSDT').live=false;peer.autoEnableRequest.retryAt=0;
+ await p.pollLimits();assert.equal(arms,0);
+ created.get('XAUUSDT').live=true;peer.autoEnableRequest.retryAt=0;
+ await p.pollLimits();
  assert.equal(arms,1);
  assert.equal(peer.armed,true);
 });

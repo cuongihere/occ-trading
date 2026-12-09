@@ -233,16 +233,12 @@ async function handleRequest(req,res){
     else if(action==='select')result=portfolio.select(symbol,p.enabled);
     else if(action==='config')result=portfolio.configure(symbol,p.config);
     else if(action==='on'){
-     if(symbol==='BTCUSDT'&&(!feed.healthy()||!liveSignalEngine.ready||!liveSignalEngine.healthy))
-      throw Error('BTC feed M15 chưa đồng bộ, không bật AUTO');
      const price=symbol==='BTCUSDT'?
       btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}).lastPrice:null;
      result=await portfolio.enable(symbol,p.confirmation,price);
     }
     else if(action==='off')result=await portfolio.disable(symbol);
     else if(action==='on-all'){
-     if(portfolio.btcSelected&&(!feed.healthy()||!liveSignalEngine.ready||!liveSignalEngine.healthy))
-      throw Error('BTC feed M15 chưa đồng bộ, không bật AUTO tổng có BTC');
      const btcPrice=btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}).lastPrice;
      result=await portfolio.enableSelected(p.confirmation,btcPrice);
     }
@@ -279,11 +275,8 @@ async function handleRequest(req,res){
     await browserFutures.applyExchangeLeverage(p);
    }
    else if(req.url==='/control/live/on'){
-    if(!feed.healthy()||!liveSignalEngine.ready||!liveSignalEngine.healthy)
-     throw Error('Cần dữ liệu Binance liên tục và nến OCC đã đồng bộ trước khi bật Auto');
     const quote=btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state});
-    await portfolio.inspectPeers('BTCUSDT');
-    await browserFutures.arm(p.acceptance,quote.lastPrice);
+    await portfolio.enable('BTCUSDT',p.acceptance,quote.lastPrice);
    }
    else if(req.url==='/control/live/off'){
     browserFutures.disarm();

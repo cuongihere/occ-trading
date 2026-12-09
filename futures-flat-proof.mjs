@@ -1,12 +1,13 @@
 // Read fresh exchange evidence for one symbol. The caller owns the operation
 // lock and decides what local state may be cleared after this proof succeeds.
-export async function verifyEmptySymbol(service) {
+export async function verifyEmptySymbol(service,projectAccount=null) {
  const {api,symbol}=service;
  if(!api||!symbol)throw Error('Chưa kết nối Binance để xác minh vị thế');
 
  let account;
  for(let i=0;i<2;i++){
   account=await service.inspect();
+  if(projectAccount)account=await projectAccount(account);
   if(service.api!==api||service.symbol!==symbol||account?.symbol!==symbol)
    throw Error('Kết nối hoặc mã đã đổi khi đối soát '+symbol);
   if(account.dualSidePosition!==false)

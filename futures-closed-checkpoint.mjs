@@ -1,3 +1,4 @@
+import {isPositionReference,assertAdoptedBinding} from './futures-adopt-position.mjs';
 // Explicit, read-only recovery when a completed protection checkpoint and
 // the last local intent were written at different stages of the same trade.
 import {reversalProtection} from './futures-reversal-recovery.mjs';
@@ -21,7 +22,7 @@ export async function verifyAlreadyClosedProtection(service,managed,intent,{allo
  const symbol=service.symbol,api=service.api,phase=intent?.phase;
  const reason=message=>Error(symbol+' · '+(phase||'thiếu intent')+' · '+message);
  const {entry,expected,closeSide}=reversalProtection(service,managed);
- if(!isEntryPrefix(symbol,entry.clientPrefix)||!/^\d+$/.test(String(entry.orderId))||
+ if(!isEntryPrefix(symbol,entry.clientPrefix)||(!isPositionReference(entry)&&!/^\d+$/.test(String(entry.orderId)))||
     (intent?.symbol!=null&&intent.symbol!==symbol))
   throw reason('Mã hoặc định danh giao dịch khác checkpoint OCC');
  const manual=manualPhases.has(phase),emergency=emergencyPhases.has(phase);
@@ -39,6 +40,8 @@ export async function verifyAlreadyClosedProtection(service,managed,intent,{allo
      (intent.filledQty!=null&&!samePositive(intent.filledQty,entry.qty)))
    throw reason('Chi tiết lệnh khác checkpoint OCC');
  }
+ if(entry.adoption)assertAdoptedBinding(service,entry);
+ else {
  const order=await api.get('/fapi/v1/order',{symbol,orderId:entry.orderId});
  if(order?.symbol!==symbol||!sameId(order.orderId,entry.orderId)||
     order.clientOrderId!==entry.clientPrefix||order.positionSide!=='BOTH'||
@@ -48,6 +51,7 @@ export async function verifyAlreadyClosedProtection(service,managed,intent,{allo
     !samePositive(order.origQty,entry.qty)||!samePositive(order.executedQty,entry.qty)||
     !samePositive(order.avgPrice,entry.entryPrice))
   throw reason('Binance chưa xác nhận đúng lệnh vào OCC đã khớp đủ');
+ }
  if(manual||emergency)
   await verifyExitIntent(api,symbol,entry,expected,closeSide,intent,reason);
  if(allowOwnedOrphans){

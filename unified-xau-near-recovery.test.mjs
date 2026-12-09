@@ -107,35 +107,37 @@ async function restoredPortfolio(t){
  assert.ok(row.connected&&row.market.ready);assert.equal(row.armed,false);assert.equal(row.halted,false);
  assert.equal(xau.previousProtection?.phase,'PROTECTED');assert.equal(xau.halted,true);
  const enable=()=>portfolio.enable(near,'CHAP NHAN NEARUSDT FUTURES');
- const blocked=async()=>{
-  await assert.rejects(enable,/XAUUSDT.*checkpoint/);
-  assert.equal(target.armed,false);assert.equal(xau.halted,true);
+ const enableIndependently=async()=>{
+  const before=nearReads.length;
+  await enable();
+  assert.ok(nearReads.slice(before).includes('/fapi/v2/account'));
+  assert.equal(target.armed,true,target.autoEnableRequest?.reason);assert.equal(xau.halted,true);
+  // Entry preflight still respects unrelated unresolved OCC evidence.
+  await assert.rejects(portfolio.inspectPeers(near),/XAUUSDT.*checkpoint/);
  };
  const noWrites=()=>assert.equal(mutations(fx.state.calls).length,writeCount);
- return {portfolio,fx,xau,target,nearReads,enable,blocked,noWrites};
+ return {portfolio,fx,xau,target,enableIndependently,noWrites};
 }
 
-test('An externally closed XAU blocks NEAR until explicit verified recovery, then only NEAR can be armed',async t=>{
- const {fx,xau,target,nearReads,enable,blocked,noWrites}=await restoredPortfolio(t);
- await blocked();noWrites();
+test('An externally closed XAU does not prevent selecting AUTO for NEAR, and XAU can be reconciled independently',async t=>{
+ const {fx,xau,target,enableIndependently,noWrites}=await restoredPortfolio(t);
+ await enableIndependently();noWrites();
  const start=fx.state.calls.length;
  await xau.checkBinanceAndReconcile();
  assert.equal(readJson(xau.protectionPath).phase,'IDLE');assert.equal(readJson(xau.intentPath).phase,'CLEARED');
  assert.equal(xau.previousProtection,null);assert.equal(xau.halted,false);
- assert.equal(xau.armed,false);assert.equal(target.armed,false);
+ assert.equal(xau.armed,false);assert.equal(target.armed,true);
  const reads=fx.state.calls.slice(start);
  for(const path of ['/fapi/v2/account','/fapi/v3/positionRisk','/fapi/v1/openOrders','/fapi/v1/openAlgoOrders'])
   assert.ok(reads.filter(c=>c.path===path&&c.method==='GET'&&c.p.signature).length>=2,'Expected two signed reads of '+path);
  assert.ok(reads.some(c=>c.path==='/fapi/v1/order'&&c.p.signature&&c.response.clientOrderId===fx.state.entry.clientOrderId));
- const beforeArm=nearReads.length;
- await enable();assert.ok(nearReads.slice(beforeArm).includes('/fapi/v2/account'));
  assert.equal(target.armed,true);assert.equal(xau.armed,false);noWrites();
 });
 
-test('An externally flat XAU with a different historical Binance entry owner keeps NEAR blocked',async t=>{
- const {fx,xau,blocked,noWrites}=await restoredPortfolio(t);
+test('NEAR can arm while an unrelated foreign XAU checkpoint remains locked for verification',async t=>{
+ const {fx,xau,target,enableIndependently,noWrites}=await restoredPortfolio(t);
  fx.state.entry.clientOrderId='MANUAL-FOREIGN-ENTRY';
- await blocked();await assert.rejects(xau.checkBinanceAndReconcile());
+ await enableIndependently();await assert.rejects(xau.checkBinanceAndReconcile());
  assert.equal(readJson(xau.protectionPath).phase,'PROTECTED');assert.equal(readJson(xau.intentPath).phase,'LIMIT_FILLED');
- await blocked();noWrites();
+ assert.equal(target.armed,true);noWrites();
 });

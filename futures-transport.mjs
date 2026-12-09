@@ -5,6 +5,7 @@ const GETS=new Set(['/fapi/v1/time','/fapi/v1/exchangeInfo','/fapi/v1/ticker/pri
  '/fapi/v3/positionRisk','/fapi/v1/positionSide/dual','/fapi/v1/symbolConfig',
  '/fapi/v1/openOrders','/fapi/v1/openAlgoOrders','/fapi/v1/allOrders','/fapi/v1/allAlgoOrders',
  '/fapi/v1/order','/fapi/v1/algoOrder','/fapi/v1/userTrades','/fapi/v1/income']);
+const adoptedExitCancel=Symbol('verified reduce-only exit');
 const POSTS=new Set(['/fapi/v1/order','/fapi/v1/algoOrder','/fapi/v1/leverage']);
 const DELETES=new Set(['/fapi/v1/algoOrder','/fapi/v1/order']);
 export class FuturesTransport{
@@ -30,7 +31,7 @@ export class FuturesTransport{
    throw Error('Giờ Binance không hợp lệ; không gửi lệnh');
   return stamp;
  }
- async request(method,path,params={},timeRetried=false){
+ async request(method,path,params={},timeRetried=false,permission=null){
   if(!(method==='GET'?GETS:method==='POST'?POSTS:DELETES).has(path))throw Error('Endpoint not allowed');
   if(params.symbol&&!this.allowedSymbols.has(params.symbol))throw Error(
    this.allowedSymbols.size===1&&this.allowedSymbols.has('BTCUSDT')?
@@ -57,7 +58,9 @@ export class FuturesTransport{
    }else if(params.type!=='MARKET')throw Error('Only MARKET or verified GTD LIMIT orders permitted');
   }
   if(method==='DELETE'&&path==='/fapi/v1/order'){
-   if(!this.allowedSymbols.has(params.symbol)||!/^OCC(?:BTC|M)-[0-9a-f]{14}$/.test(params.origClientOrderId||'')||
+   const permittedId=permission===adoptedExitCancel?typeof params.origClientOrderId==='string'&&
+    params.origClientOrderId.length>0&&params.origClientOrderId.length<=36:/^OCC(?:BTC|M)-[0-9a-f]{14}$/.test(params.origClientOrderId||'');
+   if(!this.allowedSymbols.has(params.symbol)||!permittedId||
      !/^[0-9]{1,24}$/.test(String(params.orderId||''))||
      Object.keys(params).some(k=>!['symbol','orderId','origClientOrderId'].includes(k)))
     throw Error('Only exact OCC BTCUSDT LIMIT cancellation permitted');
@@ -123,5 +126,16 @@ export class FuturesTransport{
  get(path,p={}){return this.request('GET',path,p);}
  post(path,p={}){return this.request('POST',path,p);}
  del(path,p={}){return this.request('DELETE',path,p);}
+ // An explicit position takeover may replace a pre-existing reduce-only exit.
+ // A fresh signed order lookup binds its original ID and closing side before DELETE.
+ async cancelAdoptedExit({symbol,id,clientId,side}){
+  const row=await this.get('/fapi/v1/order',{symbol,orderId:id});
+  const reduces=x=>x===true||x==='true';
+  if(!row||row.symbol!==symbol||String(row.orderId)!==String(id)||row.clientOrderId!==clientId||
+     !['SELL','BUY'].includes(side)||row.side!==side||row.positionSide!=='BOTH'||
+     !(reduces(row.reduceOnly)||reduces(row.closePosition))||!['NEW','PARTIALLY_FILLED'].includes(row.status))
+   throw Error('Lệnh thoát đã thay đổi trên Binance; chưa hủy');
+  return this.request('DELETE','/fapi/v1/order',{symbol,orderId:id,origClientOrderId:clientId},false,adoptedExitCancel);
+ }
  close(){this.secret='';this.key='';this.clockSyncedAt=null;}
 }

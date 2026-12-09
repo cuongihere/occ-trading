@@ -1,3 +1,4 @@
+import {isPositionReference} from './futures-adopt-position.mjs';
 // Manual exits are restricted to BTCUSDT positions proven to belong to OCC.
 // This module only validates fresh readbacks; it never submits/cancels orders.
 import {floorStep} from './futures-sizing.mjs';
@@ -5,7 +6,7 @@ import {recordedProtectionLeg,matchesManagedStop} from './futures-managed-stop.m
 const ACTIVE=new Set(['NEW','ACCEPTED','PENDING_NEW']);
 const name=/^OCC(?:BTC|M)-[0-9a-f]{14}$/;
 const positive=x=>Number.isFinite(Number(x))&&Number(x)>0?Number(x):null;
-export function validateManagedExit({managed,account,algos,entryOrder,filters,role=null,expectedRemainingBTC=null,expectedEntryOrderId=null}){
+export function validateManagedExit({managed,account,algos,entryOrder,verifiedAdoption=false,filters,role=null,expectedRemainingBTC=null,expectedEntryOrderId=null}){
  if(!managed?.entry||!managed?.stop||!Array.isArray(managed.tps)||
    !name.test(String(managed.entry.clientPrefix||''))||!['LONG','SHORT'].includes(managed.entry.side))
   throw Error('Không có checkpoint OCC hợp lệ cho lệnh này');
@@ -14,7 +15,7 @@ export function validateManagedExit({managed,account,algos,entryOrder,filters,ro
  if(expectedEntryOrderId!==null&&String(expectedEntryOrderId)!==String(entry.orderId))
   throw Error('Lệnh trên màn hình đã thay đổi; cập nhật lại trước khi chốt');
  if(!account||!account.canTrade||account.dualSidePosition!==false||
-   account.marginType!=='ISOLATED'||account.hasOtherPositions||account.openOrders!==0)
+   (!(verifiedAdoption&&isPositionReference(entry))&&(account.marginType!=='ISOLATED'||account.hasOtherPositions))||account.openOrders!==0)
   throw Error('Binance còn lệnh thường, vị thế ngoài BTC hoặc cấu hình không hợp lệ');
  const amount=Number(account.positionBTC),sign=entry.side==='LONG'?1:-1;
  if(!Number.isFinite(amount)||Math.sign(amount)!==sign||!(Math.abs(amount)>0)||
@@ -24,11 +25,11 @@ export function validateManagedExit({managed,account,algos,entryOrder,filters,ro
  if(expectedRemainingBTC!==null&&
     Math.abs(Number(expectedRemainingBTC)-qty)>1e-9)
   throw Error('Khối lượng BTC thay đổi; cập nhật vị thế trước khi chốt');
- if(!entryOrder||String(entryOrder.orderId)!==String(entry.orderId)||
+ if(!(verifiedAdoption&&isPositionReference(entry))&&(!entryOrder||String(entryOrder.orderId)!==String(entry.orderId)||
     entryOrder.symbol!==symbol||entryOrder.clientOrderId!==prefix||
     entryOrder.side!==(sign===1?'BUY':'SELL')||
     entryOrder.status!=='FILLED'||!['MARKET','LIMIT'].includes(entryOrder.type)||entryOrder.positionSide!=='BOTH'||
-    !(Number(entryOrder.executedQty)>=qty-1e-9))
+    !(Number(entryOrder.executedQty)>=qty-1e-9)))
   throw Error('Không xác minh được Entry do OCC đặt trên Binance');
  const step=positive(filters?.stepSize),minQty=positive(filters?.minQty);
  if(!step||!minQty||qty<minQty||Math.abs(floorStep(qty,step)-qty)>1e-9)

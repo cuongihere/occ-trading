@@ -1,3 +1,4 @@
+import {isSameEntryRef} from './futures-adopt-position.mjs';
 // Close on a breached missing STOP or final target only after a signed audit proves the
 // remaining position and every fill since entry belong to this OCC trade.
 import {randomBytes} from 'node:crypto';
@@ -26,7 +27,7 @@ function requireProof(ok,message){if(!ok)throw Error('Đối soát lệnh đóng
 function assertEntry(s,entry){
  const saved=new ProtectionCheckpoint(s.protectionPath).load()?.entry;
  requireProof(s.api&&s.busy&&s.environment==='production'&&entry?.symbol===s.symbol&&
-  ['LONG','SHORT'].includes(entry.side)&&id(entry.orderId)&&isEntryPrefix(s.symbol,entry.clientPrefix)&&
+  ['LONG','SHORT'].includes(entry.side)&&isSameEntryRef(entry,entry.orderId)&&isEntryPrefix(s.symbol,entry.clientPrefix)&&
   positive(entry.entryPrice)&&positive(entry.qty)&&saved?.symbol===entry.symbol&&saved.side===entry.side&&
   String(saved.orderId)===String(entry.orderId)&&saved.clientPrefix===entry.clientPrefix&&
   Number(saved.entryPrice)===Number(entry.entryPrice)&&Number(saved.qty)===Number(entry.qty),

@@ -16,11 +16,14 @@ Lỗi lịch sử P&L `-4166` xuất hiện khi truy vấn vượt phạm vi Bin
 
 Giao dịch đã xác minh được lưu trong thư mục `data/` và vẫn tính khi đã quá 30 ngày hoặc khi xóa mã khỏi danh sách theo dõi. Giữ thư mục này khi cập nhật hoặc chuyển máy. Nếu lịch sử cục bộ bị mất, app chỉ có thể bổ sung các lượt khớp còn truy xuất và xác minh được từ Binance. Di chuột lên ô để xem số lượt khớp đã tính và thời điểm khớp gần nhất. Khi chưa có lượt khớp OCC xác minh được, app hiển thị **—**.
 
-## Mở lại app khi còn vị thế OCC
+## Bật AUTO khi trên Binance đã có vị thế hoặc lệnh chờ
 
-Giữ thư mục `data/` khi cập nhật và kết nối lại đúng tài khoản Binance. Với từng vị thế OCC còn mở, app đối chiếu lệnh vào, chiều, khối lượng còn lại và các SL/TP trên sàn với hồ sơ đã lưu. Khi xác minh thành công, app tự quản lý tiếp vị thế, kể cả khi **AUTO OFF**. Nếu đã bật **Dời SL theo TP** cho giao dịch đó, bot tiếp tục từ mức SL đã xác minh. Khi vị thế đóng, bot dọn các lệnh bảo vệ còn lại của giao dịch.
+Sau khi mở lại app, chọn **AUTO OFF** trên thẻ của mã cần quản lý và xác nhận. Nút này nhận cả vị thế mở tay và lệnh vào đang chờ của mã trên tài khoản USDⓈ-M One-way đã kết nối. App kiểm tra giá vốn, chiều và khối lượng thực tế. Với vị thế OCC cũ đã xác minh, app tiếp tục từ các TP đã khớp và mức SL đang quản lý. Với vị thế mới tiếp nhận, app dùng cấu hình của mã để đặt bảo vệ ngay. Nút hiện **AUTO · CHỜ** trong khi chờ dữ liệu Binance. Bấm lại để hủy yêu cầu đang chờ.
 
-AUTO vẫn tắt sau khi mở app. Bật AUTO của mã khi muốn bot nhận tín hiệu vào lệnh mới hoặc đảo chiều theo cấu hình. Với lệnh mở tay, hồ sơ bị mất hoặc SL/TP khác dữ liệu đã lưu, app hiển thị trạng thái để bạn kiểm tra. Nếu lần dời SL trước bị gián đoạn, app tự kiểm tra lại trên Binance. Nút **Đối soát** của mã vẫn cho phép kiểm tra thủ công.
+- App có thể giữ các SL/TP đang hoạt động nếu khớp kế hoạch. Khi cần thay SL, app xác minh lệnh bảo vệ thay thế trước khi dọn lệnh cũ thuộc giao dịch.
+- Lệnh vào đang chờ tiếp tục nằm trên sàn. Khi lệnh khớp một phần hoặc khớp hết, app cập nhật bảo vệ theo khối lượng và giá vốn Binance xác nhận. Với lệnh đã nhận, app tiếp tục theo dõi sau khi khởi động lại dù AUTO đang OFF. Lệnh LIMIT do OCC đặt vẫn tuân theo thời hạn chờ đã cấu hình.
+- Sau khi xác nhận vị thế đã đóng, app dọn các lệnh bảo vệ thuộc giao dịch. Công tắc **Đảo chiều OCC** của từng mã quyết định cách xử lý tín hiệu ngược. App chỉ xét lệnh vào mới khi nến M15 và dữ liệu thị trường đã đồng bộ.
+- Giữ thư mục `data/` khi cập nhật. Thư mục này lưu hồ sơ giao dịch và mốc dời SL. Khi mất hồ sơ, app có thể nhận vị thế hiện tại theo giá vốn và khối lượng còn lại. Những lần chốt lời trước thời điểm nhận quản lý có thể không xác định được.
 
 ## Dời SL theo TP
 
@@ -30,9 +33,7 @@ App kiểm tra trong chu kỳ giám sát vị thế (lịch chạy 15 giây) và
 
 ## NEAR hiện AUTO OFF sau khi đã hủy lệnh XAU
 
-Nếu app báo XAUUSDT đang chặn NEARUSDT, chọn **XAUUSDT** rồi bấm **Đối soát XAUUSDT**. Cả hai nút Đối soát đều ghi tên mã được kiểm tra. Thông báo “BTCUSDT FLAT” chỉ xác nhận trạng thái BTC.
-
-Nếu lệnh XAU đã đóng nhưng hồ sơ lệnh vào và bảo vệ chưa kịp đồng bộ, app tra đúng lệnh cũ và kiểm tra hai lần rằng vị thế XAU bằng 0, danh sách lệnh thường và SL/TP đều trống. Khi thấy **XAUUSDT · FLAT, sạch lệnh**, bạn có thể bấm **AUTO OFF** trên thẻ **NEARUSDT** để bật riêng mã đó.
+Bạn có thể bật AUTO riêng cho NEARUSDT trong khi XAUUSDT đang đối soát. Việc nhận quản lý chỉ áp dụng cho mã bạn đã chọn. Khi có tín hiệu mở thêm vị thế, app vẫn kiểm tra tài khoản, ký quỹ và các lệnh OCC đang chờ xác nhận.
 
 ## Đảo chiều đã đóng vị thế nhưng còn SL/TP và khóa AUTO (02/12/2026)
 

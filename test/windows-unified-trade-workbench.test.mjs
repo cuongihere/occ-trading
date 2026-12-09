@@ -104,7 +104,7 @@ test('Each watchlist coin has separate Settings and AUTO controls; bulk-on dupli
  const render=page.slice(page.indexOf('function render(){',page.indexOf('function choose(symbol)')),page.indexOf('async function refresh(){',page.indexOf('function choose(symbol)')));
  assert.match(render,/for\(const row of model\.rows\)/);
  assert.match(render,/settings\.onclick=\(\)=>\{choose\(row\.symbol\);el\('openCoinSettings'\)\.click\(\);\}/);
- assert.match(render,/auto\.onclick=\(\)=>toggleAuto\(row\.symbol,!row\.armed\)/);
+ assert.match(render,/auto\.onclick=\(\)=>toggleAuto\(row\.symbol,!\(row\.armed\|\|row\.autoRequested\)\)/);
  assert.match(render,/auto\.disabled=Boolean\(reason\)/);
  assert.match(render,/actions\.append\(settings,auto\);card\.append\(btn,market,actions\)/);
  assert.match(render,/row\.lastSignal\.message/);

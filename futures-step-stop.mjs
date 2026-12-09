@@ -1,9 +1,10 @@
+import {isSameEntryRef,verifyAdoptedExposure,custodyAccount,onlyWatchedEntriesRemoved} from './futures-adopt-position.mjs';
 // Ratchet the OCC STOP only after the exchange proves both the original position
 // and the specific take-profit fill. The caller owns the per-symbol busy lock.
 import {existsSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
 import {recordedProtectionLeg} from './futures-managed-stop.mjs';
-import {roundTick} from './futures-sizing.mjs';
+import {liveTargets,roundTick} from './futures-sizing.mjs';
 
 const active=new Set(['NEW','ACCEPTED','PENDING_NEW']);
 const terminal=new Set(['CANCELED','EXPIRED','REJECTED','FINISHED']);
@@ -48,10 +49,10 @@ function loadOwned(s){
  const intent=existsSync(s.intentPath)?JSON.parse(readFileSync(s.intentPath,'utf8')):null;
  const name=s.symbol==='BTCUSDT'?/^OCCBTC-[a-f0-9]{14}$/:/^OCCM-[a-f0-9]{14}$/;
  requireProof(cp?.phase==='PROTECTED'&&!cp.halted&&!cp.inFlight&&e?.symbol===s.symbol&&
-  name.test(e.clientPrefix)&&name.test(prefix(e))&&id(e.orderId)&&positive(e.qty)&&
-  positive(e.entryPrice)&&['LONG','SHORT'].includes(e.side)&&sameId(managed?.entry?.orderId,e.orderId)&&
+  name.test(e.clientPrefix)&&name.test(prefix(e))&&isSameEntryRef(e,e.orderId)&&positive(e.qty)&&
+  positive(e.entryPrice)&&['LONG','SHORT'].includes(e.side)&&isSameEntryRef(e,managed?.entry?.orderId)&&
   managed.entry.clientPrefix===e.clientPrefix&&sameId(cp.stop?.id,managed.stop?.id)&&
-  intent?.phase==='PROTECTED'&&intent.clientId===e.clientPrefix&&sameId(intent.orderId,e.orderId),
+  intent?.phase==='PROTECTED'&&intent.clientId===e.clientPrefix&&isSameEntryRef(e,intent.orderId),
   'vị thế hoặc checkpoint OCC chưa khớp');
  const legs=new Map(),roles=new Set();
  const recordedManual=cp.stepStop?.manualFills||{};
@@ -91,8 +92,9 @@ function inspectOpen(rows,owned,candidate=null){
  return byRole;
 }
 async function freshView(s,owned,candidate){
- const [account,rows,q]=await Promise.all([s.inspect(),s.api.get('/fapi/v1/openAlgoOrders',{symbol:s.symbol}),
+ const [snapshot,rawRows,q]=await Promise.all([s.inspect(),s.api.get('/fapi/v1/openAlgoOrders',{symbol:s.symbol}),
   s.api.get('/fapi/v1/ticker/price',{symbol:s.symbol})]);
+ const account=await custodyAccount(s,owned.e,snapshot),rows=onlyWatchedEntriesRemoved(s,owned.e,rawRows);
  requireProof(account?.symbol===s.symbol&&account.dualSidePosition===false&&account.positionSourcesAgree===true&&
   account.openOrders===0&&account.openAlgos===rows?.length&&q?.symbol===s.symbol&&positive(q.price),'vị thế, lệnh hoặc giá Binance chưa đồng bộ');
  const raw=account.positionBTC;
@@ -102,6 +104,7 @@ async function freshView(s,owned,candidate){
  return {qty:Math.abs(raw),price:Number(q.price),open:inspectOpen(rows,owned,candidate)};
 }
 async function verifiedEntry(s,e){
+ if(e.adoption){const cp=new ProtectionCheckpoint(s.protectionPath).load();await verifyAdoptedExposure(s,cp,await s.inspect());return;}
  const o=await s.api.get('/fapi/v1/order',{symbol:s.symbol,orderId:e.orderId});
  requireProof(o?.symbol===s.symbol&&sameId(o.orderId,e.orderId)&&o.clientOrderId===e.clientPrefix&&
   o.side===(e.side==='LONG'?'BUY':'SELL')&&o.positionSide==='BOTH'&&o.status==='FILLED'&&
@@ -144,7 +147,8 @@ export async function verifyOfflineTakeProfits(s,openIds){
  }
 }
 async function milestone(s,owned,view){
- const fills=new Set(),used=new Set(),byRole=new Map();
+ const carried=owned.e.adoption?.settledTargets||[];
+ const fills=new Set(carried),used=new Set(),byRole=new Map();
  let filledQty=0;
  for(const leg of owned.legs.values()){
   if(leg.role==='SL')continue;
@@ -156,12 +160,13 @@ async function milestone(s,owned,view){
   fills.add(leg.role);used.add(order);filledQty+=Number(leg.qty);
  }
  // Legacy manual partial exits with no signed evidence do not authorize a move.
- if(!fills.has('TP1')||!['TP1','TP2','TP3'].every(x=>byRole.has(x)))return null;
+ if(!fills.has('TP1')||!['TP1','TP2','TP3'].every(x=>byRole.has(x)||carried.includes(x)))return null;
  const step=s.filters?.stepSize;
  requireProof(positive(step),'thiếu bước khối lượng');
  if(Math.abs(Number(owned.e.qty)-filledQty-view.qty)>Number(step)*1e-6)return null;
  const stage=fills.has('TP2')?2:1;
- const target=stage===1?Number(owned.e.entryPrice):Number(byRole.get('TP1').triggerPrice);
+ const originalTP1=byRole.get('TP1')?.triggerPrice??(carried.includes('TP1')?liveTargets(owned.e.entryPrice,owned.e.side,owned.e.adoption.settings).tp1:null);
+ const target=stage===1?Number(owned.e.entryPrice):Number(originalTP1);
  const tick=s.filters?.tickSize;
  requireProof(positive(tick),'thiếu bước giá');
  const triggerPrice=roundTick(target,tick,owned.e.side==='LONG'?'down':'up');
@@ -170,7 +175,7 @@ async function milestone(s,owned,view){
 const improves=(side,from,to)=>side==='LONG'?to>from:to<from;
 function validatePending(s,p,owned){
  const {e,cp}=owned,c=p.candidate;
- requireProof(p.entryClientId===e.clientPrefix&&sameId(p.entryOrderId,e.orderId)&&
+ requireProof(p.entryClientId===e.clientPrefix&&isSameEntryRef(e,p.entryOrderId)&&
   p.side===e.side&&sameId(p.oldStop?.id,cp.stop.id)&&p.oldStop.clientId===cp.stop.clientId&&
   c?.role==='SL'&&[1,2].includes(c.step)&&c.step>(cp.stop.step||0)&&c.type==='STOP_MARKET'&&
   c.clientId===stepClientId(e,c.step)&&positive(c.qty)&&Number(c.qty)<=Number(e.qty)&&

@@ -95,18 +95,17 @@ test('Auto remains selected through Binance feed interruption and only OFF or ex
  assert.match(server,/browserFutures\.cancelOpenLimit\(\)/);
  assert.match(html,/AUTO ON · CHỜ GIÁ/);
  assert.match(html,/AUTO ON · KHÓA AN TOÀN/);
- assert.match(html,/sizingStatus!=='valid'/);
+ assert.match(read('futures-browser-service.mjs'),/sizing.status!=='valid'/);
 });
 
 test('live margin/TP editing validates immediately and server checks before save and Auto ON',()=>{
  const html=read('BINANCE_UI_PREVIEW.html'),server=read('server.mjs');
  assert.match(html,/scheduleSizingValidation\(\)/);
  assert.match(html,/request\('validate',settings\)/);
- assert.match(html,/const check=await validateSizing\(\)/);
- assert.match(html,/check.status!=='valid'/);
+ assert.match(read('futures-browser-service.mjs'),/this.sizingPreview\(this.config,marketPrice\)/);
  assert.match(server,/control\/live\/validate/);
  assert.match(server,/preview.status==='invalid'/);
- assert.match(server,/arm\(p.acceptance,quote.lastPrice\)/);
+ assert.match(server,/portfolio.enable\('BTCUSDT',p.acceptance,quote.lastPrice\)/);
  const js=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
 });
@@ -246,8 +245,8 @@ test('Dashboard shows per-symbol SL/TP management with AUTO off only for a live,
  Object.assign(rows[1],{halted:true,protectedPosition:null,canResumeManaged:true});
  Object.assign(btc,{halted:true,protectedPosition:null});await refreshBtc();await poll();
  assert.match(el('botState').textContent,/KHÓA AN TOÀN/);
- assert.equal(el('enabled').disabled,true);
- assert.equal(card('XAUUSDT').children[2].children[1].disabled,true);
+ assert.equal(el('enabled').disabled,false);
+ assert.equal(card('XAUUSDT').children[2].children[1].disabled,false);
  assert.doesNotMatch(el('altBotStatus').textContent,/quản lý SL\/TP/);
  assert.doesNotMatch(el('reconcileStatus').textContent,/Đang quản lý SL\/TP/);
  Object.assign(rows[1],{halted:false,protectedPosition:null,account:{positionQty:1}});
@@ -349,12 +348,10 @@ test('Both AUTO controls can arm a disconnected NEAR session with a connected sh
  near.connected=false;
  const auto=()=>card(near.symbol).children[2].children[1];
  pick(near.symbol);await poll();
- for(const [key,value,reason] of [['pendingLimit',{},/LIMIT/],['halted',true,/khóa/],['busy',true,/xử lý/],['market',{ready:false},/WebSocket/]]){
+ for(const [key,value] of [['pendingLimit',{}],['halted',true],['busy',true],['market',{ready:false}]]){
   const before=near[key];near[key]=value;await poll();
-  assert.equal(auto().disabled,true);assert.equal(el('altAutoToggle').disabled,true);
-  assert.match(auto().title,reason);assert.match(el('altBotStatus').textContent,reason);
-  auto().click();el('altAutoToggle').checked=true;await el('altAutoToggle').onchange();
-  assert.equal(requests.length,0);near[key]=before;
+  assert.equal(auto().disabled,false);assert.equal(el('altAutoToggle').disabled,false);
+  near[key]=before;
  }
  btc.connected=false;await poll();
  assert.equal(auto().disabled,true);assert.match(auto().title,/kết nối API/);
@@ -454,7 +451,7 @@ test('Windows portable bundles the LIMIT executor imported by Futures service',(
  assert.match(service,/import\s+\{[^}]*\binstallLimitEntry\b[^}]*\}\s+from\s+['"]\.\/futures-limit-entry\.mjs['"]/);
  assert.match(read('server.mjs'),/periodically\('LIMIT monitor',2500,\(\)=>portfolio\.pollLimits\(\)\)/);
  const pollLimits=portfolio.slice(portfolio.indexOf('async pollLimits()'),portfolio.indexOf('async monitor()'));
- assert.match(pollLimits,/for\(const \[symbol,s\] of this\.sessions\(\)\)if\(s\.api&&s\.pendingLimit\)/);
+ assert.match(pollLimits,/for\(const \[symbol,s\] of this\.sessions\(\)\)[\s\S]*if\(s\.api&&s\.pendingLimit\)/);
  assert.match(pollLimits,/await this\.runMaintenance\(symbol,'pollLimit'\)/);
  const maintenance=portfolio.slice(portfolio.indexOf('runMaintenance(symbol,method)'),portfolio.indexOf('async pollLimits()'));
  assert.match(maintenance,/this\.serial\(async\(\)=>\{\s*const s=this\.get\(symbol\);\s*if\(!s\?\.api\)return;[\s\S]*?await s\[method\]\(\)/);
@@ -633,7 +630,7 @@ test('Windows resumed protected OCC accepts explicit MARKET reversal even with L
  const html=read('BINANCE_UI_PREVIEW.html'),svc=read('futures-browser-service.mjs');
  assert.match(html,/ĐẢO CHIỀU LUÔN DÙNG MARKET/);
  assert.match(html,/AUTO ON · ĐẢO OCC MARKET/);
- assert.match(html,/KHÔNG đảo\/vào thêm|giám sát SL\/TP cũ|ĐẢO CHIỀU THẬT/i);
+ assert.match(html,/Đảo chiều MARKET đang bật/i);
  assert.match(html,/s\.config\?\.reverseOnSignal/);
  assert.match(svc,/if\(existing&&this\.observeExistingOnly&&!this\.config\.reverseOnSignal\)/);
  assert.match(svc,/if\(!reverseCompleted&&this\.config\.entryMode==='LIMIT_PULLBACK'\)/);

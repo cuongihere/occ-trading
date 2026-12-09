@@ -1,3 +1,4 @@
+import {adoptedProtectionPlan,assertAdoptedBinding,isSameEntryRef,verifyAdoptedExposure,custodyAccount,onlyWatchedEntriesRemoved,unchangedAdoptionTail,hasAdoptionTransfer,resumeAdoptionTransfer} from './futures-adopt-position.mjs';
 // The caller serializes each symbol. Exchange reads bind every mutation to a
 // durable OCC entry. An absent order in the open list alone proves nothing.
 import {existsSync} from 'node:fs';
@@ -28,6 +29,7 @@ const tolerance=s=>Math.min(s.filters.stepSize*1e-5,1e-7);
 
 async function boundEntry(s,cp,intent){
  const local=cp?.entry,base=intent?.clientId;
+ if(local?.adoption){assertAdoptedBinding(s,local);ensure(base===local.clientPrefix&&isSameEntryRef(local,intent.orderId),'Hồ sơ nhận vị thế khác giao dịch');return local;}
  ensure(isEntryPrefix(s.symbol,base)&&(!intent.symbol||intent.symbol===s.symbol)&&
   (!local||(local.symbol===s.symbol&&local.clientPrefix===base&&id(local.orderId)&&
    (intent.orderId==null||same(local.orderId,intent.orderId)))),'Intent và hồ sơ lệnh vào OCC chưa khớp');
@@ -61,13 +63,13 @@ function expectedLegs(s,cp,entry,intent){
  const expected=cp?.repairRoles??(cp?.phase==='PROTECTED'?[...known.keys()]:roles);
  ensure(Array.isArray(expected)&&expected.includes('SL')&&new Set(expected).size===expected.length&&
   expected.every(x=>roles.includes(x))&&[...known.keys()].every(x=>expected.includes(x)),'Danh sách TP gốc không hợp lệ');
- const plan=protectionRequests({symbol:s.symbol,side:entry.side,entryPrice:entry.entryPrice,filledQty:entry.qty,
-  stepSize:s.filters.stepSize,tickSize:s.filters.tickSize,clientPrefix:prefix},intent.protectionSettings||s.config);
+ const plan=entry.adoption?adoptedProtectionPlan(s,entry):protectionRequests({symbol:s.symbol,side:entry.side,entryPrice:entry.entryPrice,filledQty:entry.qty,
+  stepSize:s.filters.stepSize,tickSize:s.filters.tickSize,clientPrefix:prefix},entry.adoption?.settings||intent.protectionSettings||s.config);
  const pending=cp?.inFlight;
  if(pending)ensure(expected.includes(pending.role)&&typeof pending.clientAlgoId==='string','Yêu cầu Algo đang chờ không hợp lệ');
  return expected.map(role=>{
   const existing=known.get(role);
-  const request={...(role==='SL'?plan.stop:plan.tps[roles.indexOf(role)-1])};
+  const request={...(role==='SL'?plan.stop:plan.tps.find(p=>p.clientAlgoId.endsWith('-'+role)))};
   if(existing){
    request.clientAlgoId=existing.clientId;request.triggerPrice=String(existing.triggerPrice);
    if(role!=='SL')request.quantity=String(existing.qty);
@@ -126,25 +128,27 @@ async function readLeg(s,leg,open){
 }
 
 async function view(s,cp,entry,intent){
- const before=await s.inspect();
+ const before=await custodyAccount(s,entry,await s.inspect());
  ensure(before?.symbol===s.symbol&&before.canTrade&&before.positionSourcesAgree===true&&before.dualSidePosition===false&&
-  before.marginType==='ISOLATED'&&before.openOrders===0&&
+  (entry.adoption||before.marginType==='ISOLATED')&&before.openOrders===0&&
   Math.sign(before.positionBTC)===(entry.side==='LONG'?1:-1)&&before.positionBTC===before.accountPositionBTC&&
   Math.abs(before.entryPrice-entry.entryPrice)<s.filters.tickSize*0.50001&&Math.abs(before.positionBTC)<=entry.qty+tolerance(s),
   'Khối lượng, chiều, giá vốn hoặc lệnh chờ không khớp vị thế OCC');
- const open=await s.api.get('/fapi/v1/openAlgoOrders',{symbol:s.symbol});
+ const rawOpen=await s.api.get('/fapi/v1/openAlgoOrders',{symbol:s.symbol});
+ const open=onlyWatchedEntriesRemoved(s,entry,rawOpen);
  ensure(Array.isArray(open)&&open.length===before.openAlgos,'Binance chưa đồng bộ danh sách SL/TP');
  const legs=[];
  for(const leg of expectedLegs(s,cp,entry,intent))legs.push(await readLeg(s,leg,open));
  const activeRows=legs.filter(l=>l.state==='open').map(l=>l.row);
  ensure(activeRows.length===open.length&&open.every(r=>activeRows.includes(r))&&new Set(open.map(r=>String(r.algoId))).size===open.length,
   'Có SL/TP ngoài giao dịch OCC; giữ nguyên để đối soát');
- return {legs,qty:Math.abs(before.positionBTC),manualFills:cp?.stepStop?.manualFills||{},partialCloses:intent.protectivePartialFills??[]};
+ return {cp,account:before,legs,qty:Math.abs(before.positionBTC),manualFills:cp?.stepStop?.manualFills||{},partialCloses:intent.protectivePartialFills??[]};
 }
 
 // A manually reopened position may coincidentally have the same quantity and
 // entry price. Require the complete fill chain before creating any new exits.
 async function proveFills(s,entry,v){
+ if(entry.adoption)return (await verifyAdoptedExposure(s,v.cp,v.account)).last;
  const symbol=s.symbol;
  const first=await s.api.get('/fapi/v1/userTrades',{symbol,orderId:entry.orderId,limit:1000});
  ensure(Array.isArray(first)&&first.length>0&&first.length<1000&&first.every(t=>same(t.orderId,entry.orderId)&&
@@ -302,7 +306,7 @@ async function recoverOpen(s,disk,initial,intent){
    await s.verifyManagedPositionForResume({monitorOnly:true});
    s.observeExistingOnly=!s.armed;s.stepMonitorRecovery=null;s.halted=false;s.error=null;
    s.recoveryStatus='monitoring';
-   try{s.registerRealOrder({orderId:entry.orderId,groupId:entry.clientPrefix,clientId:entry.clientPrefix,
+   try{if(!entry.adoption)s.registerRealOrder({orderId:entry.orderId,groupId:entry.clientPrefix,clientId:entry.clientPrefix,
     role:'ENTRY',side:entry.side==='LONG'?'BUY':'SELL'});}catch(e){s.log('HISTORY_FAILED',e.message);}
    return {status:'protected',orderId:entry.orderId};
   }
@@ -311,16 +315,17 @@ async function recoverOpen(s,disk,initial,intent){
   if(replace)p.clientAlgoId=(entry.algoPrefix||entry.clientPrefix)+'-R'+randomBytes(3).toString('hex')+'-'+role;
   // A slow ticker read may span a manual close/reopen at the same price,
   // or replacement of a different Algo. Recheck identities, not only totals.
-  const current=await s.inspect(),live=v.legs.filter(l=>l.state==='open');
-  const [open,tail]=await Promise.all([
+  const current=await custodyAccount(s,entry,await s.inspect()),live=v.legs.filter(l=>l.state==='open');
+  const [rawOpen,tail]=await Promise.all([
    s.api.get('/fapi/v1/openAlgoOrders',{symbol:s.symbol}),
-   s.api.get('/fapi/v1/userTrades',{symbol:s.symbol,fromId:String(lastFill.id),limit:2})
+   entry.adoption?unchangedAdoptionTail(s,lastFill):s.api.get('/fapi/v1/userTrades',{symbol:s.symbol,fromId:String(lastFill.id),limit:2})
   ]);
-  ensure(current.positionSourcesAgree&&current.canTrade&&current.dualSidePosition===false&&current.marginType==='ISOLATED'&&
+  const open=onlyWatchedEntriesRemoved(s,entry,rawOpen);
+  ensure(current.positionSourcesAgree&&current.canTrade&&current.dualSidePosition===false&&(entry.adoption||current.marginType==='ISOLATED')&&
    current.openOrders===0&&current.openAlgos===live.length&&Array.isArray(open)&&open.length===live.length&&
    current.positionBTC===(entry.side==='LONG'?v.qty:-v.qty)&&current.accountPositionBTC===current.positionBTC&&
-   Math.abs(current.entryPrice-entry.entryPrice)<s.filters.tickSize*0.50001&&Array.isArray(tail)&&tail.length===1&&
-   same(tail[0].id,lastFill.id)&&same(tail[0].orderId,lastFill.orderId)&&tail[0].symbol===s.symbol,
+   Math.abs(current.entryPrice-entry.entryPrice)<s.filters.tickSize*0.50001&&(entry.adoption?tail===true:Array.isArray(tail)&&tail.length===1&&
+   same(tail[0].id,lastFill.id)&&same(tail[0].orderId,lastFill.orderId)&&tail[0].symbol===s.symbol),
    'Vị thế hoặc lịch sử khớp đã thay đổi trước khi đặt lại '+role);
   for(const l of live){
    const row=open.find(r=>same(r.algoId,l.row.algoId));
@@ -441,6 +446,7 @@ export function installAutoReconcile(BrowserFutures){
   this.busy=true;this.lastRecoveryCheck=Date.now();
   let idle=false;
   try{
+   if(hasAdoptionTransfer(this))return await resumeAdoptionTransfer(this);
    let intent=readReversalIntent(this);
    if(this.hasPendingStepStop()){
     ensure(!isReversalIntent(intent)&&!this.pendingLimit,'Có nhiều thao tác chưa xác minh');
