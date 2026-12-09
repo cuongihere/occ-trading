@@ -1,6 +1,11 @@
 // POST-FILL exchange-side protection coordinator. Writes durable checkpoints before mutations.
+import {setTimeout as delay} from 'node:timers/promises';
 import {protectionRequests} from './futures-protection-plan.mjs';
 const active=new Set(['NEW','ACCEPTED','PENDING_NEW']);
+const yes=value=>value===true||value==='true';
+export function definitiveRejection(error){
+ return /Binance POST \/fapi\/v1\/algoOrder HTTP 4\d\d \(code -(?:1111|2021|2022|4003|4004|4005|4014|4023|4130|4164)\)/.test(error.message);
+}
 function equalId(a,b){return String(a)===String(b);}
 export class ProtectionCoordinator {
  constructor({api,checkpoint,settings,symbol='BTCUSDT',notify=()=>{}}){
@@ -48,22 +53,32 @@ export class ProtectionCoordinator {
  async submitAndVerify(role,params){
   // Do not start another mutation with an in-flight or unknown predecessor.
   if(this.state.inFlight)throw Error('An earlier order outcome is unresolved');
-  this.persist({inFlight:{role,clientAlgoId:params.clientAlgoId,at:Date.now()},
+  this.persist({inFlight:{role,clientAlgoId:params.clientAlgoId,request:{...params},at:Date.now()},
     phase:role==='SL'?'SL_SENDING':'TP_SENDING'});
-  const ack=await this.api.post('/fapi/v1/algoOrder',params);
+  let ack;
+  try{ack=await this.api.post('/fapi/v1/algoOrder',params);}
+  catch(error){
+   if(definitiveRejection(error))this.persist({inFlight:{...this.state.inFlight,rejected:true}});
+   throw error;
+  }
   if(!ack?.algoId||ack.clientAlgoId!==params.clientAlgoId)
    throw Error('Binance algo acknowledgement does not match order');
   this.persist({inFlight:{...this.state.inFlight,algoId:String(ack.algoId)}});
-  const live=await this.openAlgo(params.clientAlgoId);
+  let live=await this.openAlgo(params.clientAlgoId);
+  // A signed ACK can precede visibility in openAlgoOrders. Only retry reads.
+  for(let attempt=0;!live&&attempt<2;attempt++){
+   await delay(120);
+   live=await this.openAlgo(params.clientAlgoId);
+  }
   if(!live||!equalId(live.algoId,ack.algoId)||
       String(live.orderType||live.type)!==params.type||
       String(live.side)!==params.side||
       Number(live.triggerPrice)!==Number(params.triggerPrice))
    throw Error('Binance did not confirm active protective order '+role);
-  if(role==='SL'&&live.closePosition!==true)
+  if(role==='SL'&&!yes(live.closePosition))
    throw Error('Binance stop must be closePosition=true');
   if(role!=='SL'&&(Number(live.quantity)!==Number(params.quantity)||
-     live.reduceOnly!==true))
+     !yes(live.reduceOnly)))
    throw Error('TP order quantity or reduceOnly differs from request');
   const order={role,id:String(live.algoId),clientId:live.clientAlgoId,
    type:params.type,triggerPrice:Number(live.triggerPrice),

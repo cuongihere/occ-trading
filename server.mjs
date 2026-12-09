@@ -260,7 +260,7 @@ async function handleRequest(req,res){
    else if(req.url==='/control/live/connect'){
     // Credentials are not logged, journaled, cached or stored in the browser.
     await browserFutures.connect({apiKey:p.apiKey,apiSecret:p.apiSecret,environment:'production',remember:p.remember!==false});
-    await portfolio.connectPeers();
+    await connectPeersAndReconcile();
    }
    else if(req.url==='/control/live/validate'){
     const quote=btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state});
@@ -448,14 +448,29 @@ function periodically(label,ms,run){
 periodically('LIMIT monitor',2500,()=>portfolio.pollLimits());
 periodically('Futures account refresh',25000,()=>browserFutures.refreshAccountOverview());
 periodically('Unified OCC monitor',15000,()=>portfolio.monitor());
+periodically('OCC auto reconciliation',15*60*1000,()=>portfolio.reconcileAll());
 periodically('Square List 1 Scanner',60000,()=>watchlistScanner.tick());
 periodically('Square ALL Scanner',60000,()=>allScanner.tick());
 periodically('Binance OCC history',60000,()=>browserFutures.refreshRealHistory());
 const pollPnlHistory=createOCCPnlHistoryPoll(portfolio);
 periodically('OCC P&L history',15000,pollPnlHistory);
+async function connectPeersAndReconcile(){
+ const reconcile=session=>{
+  const api=session.api;
+  return portfolio.serial(()=>{
+   if(!closing&&api&&session.api===api&&portfolio.get(session.symbol)===session)
+    return portfolio.reconcileSession(session,'Kết nối Binance');
+  });
+ };
+ await reconcile(browserFutures);
+ try{await portfolio.connectPeers(reconcile);}
+ finally{
+  if(!closing)track(browserFutures.refreshRealHistory({force:true})).catch(e=>console.error('Binance OCC history:',e.message));
+ }
+}
 server.listen(port,'127.0.0.1',()=>{
  console.log('BTCUSDT Futures http://127.0.0.1:'+port+'/binance; AUTO OFF by default');
- track(browserFutures.restoreSavedConnection().then(()=>{if(!closing&&browserFutures.api)return portfolio.connectPeers();}))
+ track(browserFutures.restoreSavedConnection().then(()=>{if(!closing&&browserFutures.api)return connectPeersAndReconcile();}))
   .catch(e=>console.error('Saved Binance credentials/unified peers:',e.message));
  feed.connect();
  portfolio.startFeeds();
@@ -463,6 +478,7 @@ server.listen(port,'127.0.0.1',()=>{
 
 async function finishShutdown(state,acknowledged){
  for(const timer of timers)clearInterval(timer);
+ portfolio.reconciliationStopped=true;
  // Fence queued signals and stop new monitoring runs. A dispatched entry must
  // finish its protection/checkpoint before disconnecting its signed session.
  portfolio.stopFeeds();

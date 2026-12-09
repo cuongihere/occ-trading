@@ -32,3 +32,13 @@ test('browser-generated OCCBTC 7-byte hex ID can register STOP and three TP IDs'
  assert.equal(q.stop.clientAlgoId,prefix+'-SL');
  assert.deepEqual(q.tps.map(x=>x.clientAlgoId),[prefix+'-TP1',prefix+'-TP2',prefix+'-TP3']);
 });
+
+test('TP3 owns every remaining lot when binary subtraction is just below an integer step',()=>{
+ const fill=1100.6798,step=.0001;
+ const plan=protectionRequests({side:'LONG',entryPrice:1,filledQty:fill,stepSize:step,
+  tickSize:.01,clientPrefix:'OCCM-round'},{tp1Qty:33,tp2Qty:33});
+ assert.deepEqual(plan.qtys,[363.2243,363.2243,374.2312]);
+ assert.equal(plan.qtys.reduce((sum,q)=>sum+Math.round(q/step),0),Math.round(fill/step));
+ assert.throws(()=>protectionRequests({side:'SHORT',entryPrice:1,filledQty:.0125,stepSize:.001,
+  tickSize:.01,clientPrefix:'OCCM-odd'},{}),/exactly/);
+});

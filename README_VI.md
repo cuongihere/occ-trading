@@ -1,5 +1,15 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Tự đối soát lệnh trên Binance
+
+Khi app đang chạy và đã kết nối Binance Futures, mỗi **15 phút** OCC kiểm tra từng mã đã kết nối, kể cả mã đang **AUTO OFF**. App cũng kiểm tra khi kết nối lại và khi phát hiện lỗi bảo vệ trong lúc xử lý lệnh. Lệnh đã khớp vẫn được đặt SL/TP ngay trong luồng vào lệnh. Mở **Nhật ký bot → Nhóm sự kiện → Đối soát tự động** để xem lý do và kết quả theo từng mã.
+
+- Khi còn vị thế, OCC đối chiếu Order ID của lệnh vào, các lượt khớp, khối lượng còn lại và từng SL/TP trên Binance. App có thể bổ sung lệnh bảo vệ còn thiếu sau khi xác minh quyền quản lý. Nếu thiếu SL và giá hợp đồng hiện tại đã xuyên mức SL, app kiểm tra lại phần vị thế OCC còn lại để đóng bằng lệnh MARKET chỉ giảm vị thế. Nếu lần gửi trước mất phản hồi, app tra lại đúng mã lệnh đã ghi.
+- TP3 nhận phần khối lượng còn lại sau khi phân bổ TP1 và TP2 theo bước khối lượng của mã. Khi TP3 là mục tiêu cuối và sàn xác nhận lệnh đã khớp nhưng vẫn còn phần vị thế OCC, app kiểm tra lại trước khi gửi một lệnh MARKET chỉ giảm vị thế. Khi TP3 thiếu, app kiểm tra giá hợp đồng hiện tại trước khi chốt. Một nến lịch sử chạm TP3 không chứng minh lệnh đã khớp.
+- Khi Binance xác nhận vị thế đã về 0, app dọn các SL/TP còn treo có ID thuộc giao dịch và kiểm tra lại vị thế cùng danh sách lệnh. Nếu còn lệnh ngoài OCC hoặc dữ liệu giữa hai nguồn của Binance chưa khớp, nhật ký ghi rõ lý do để kiểm tra lại. Đối soát không bật AUTO cho mã đang OFF.
+
+Lỗi lịch sử P&L `-4166` xuất hiện khi truy vấn vượt phạm vi Binance cho phép. App lấy mốc theo giờ sàn và chừa khoảng đệm cho thời gian gửi yêu cầu. Các lượt khớp đã lưu trong `data/` tiếp tục được tính vào P&L toàn thời gian.
+
 ## P&L OCC toàn thời gian
 
 Ô **P&L OCC · Toàn thời gian** cộng lãi/lỗ đã thực hiện trên Binance của các lượt khớp thuộc lệnh OCC ở tất cả các mã, rồi trừ phí đã trả bằng USDT. Phí vào lệnh và phần đã chốt ở TP1/TP2 được tính ngay khi lượt khớp được đồng bộ. PnL chưa chốt có ô riêng. Tổng này chưa gồm funding. Dấu * cạnh số tiền cho biết có phí trả bằng tài sản khác chưa quy đổi sang USDT.
@@ -10,7 +20,7 @@ Giao dịch đã xác minh được lưu trong thư mục `data/` và vẫn tín
 
 Giữ thư mục `data/` khi cập nhật và kết nối lại đúng tài khoản Binance. Với từng vị thế OCC còn mở, app đối chiếu lệnh vào, chiều, khối lượng còn lại và các SL/TP trên sàn với hồ sơ đã lưu. Khi xác minh thành công, app tự quản lý tiếp vị thế, kể cả khi **AUTO OFF**. Nếu đã bật **Dời SL theo TP** cho giao dịch đó, bot tiếp tục từ mức SL đã xác minh. Khi vị thế đóng, bot dọn các lệnh bảo vệ còn lại của giao dịch.
 
-AUTO vẫn tắt sau khi mở app. Bật AUTO của mã khi muốn bot nhận tín hiệu vào lệnh mới hoặc đảo chiều theo cấu hình. Với lệnh mở tay, hồ sơ bị mất hoặc SL/TP khác dữ liệu đã lưu, app hiển thị trạng thái để bạn kiểm tra. Nếu lần dời SL trước bị gián đoạn, dùng **Đối soát** của đúng mã để kiểm tra kết quả trên Binance.
+AUTO vẫn tắt sau khi mở app. Bật AUTO của mã khi muốn bot nhận tín hiệu vào lệnh mới hoặc đảo chiều theo cấu hình. Với lệnh mở tay, hồ sơ bị mất hoặc SL/TP khác dữ liệu đã lưu, app hiển thị trạng thái để bạn kiểm tra. Nếu lần dời SL trước bị gián đoạn, app tự kiểm tra lại trên Binance. Nút **Đối soát** của mã vẫn cho phép kiểm tra thủ công.
 
 ## Dời SL theo TP
 

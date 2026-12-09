@@ -117,7 +117,7 @@ export class LiveStatsLedger{
   return Number(this.#db.prepare("SELECT value FROM history_meta WHERE key=?").get(key)?.value)||null;
  }
  markOCCPnlWindow(key,at){
-  if(!['occ_pnl_recent_end','occ_pnl_history_end','occ_pnl_history_completed_at','occ_pnl_archived_at',
+  if(!['occ_pnl_recent_end','occ_pnl_history_start','occ_pnl_history_end','occ_pnl_history_completed_at','occ_pnl_archived_at',
        'occ_pnl_recent_span','occ_pnl_history_span'].includes(key)||
      !Number.isSafeInteger(at)||at<0)throw Error('Invalid OCC P&L history cursor');
   this.#db.prepare("INSERT INTO history_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")

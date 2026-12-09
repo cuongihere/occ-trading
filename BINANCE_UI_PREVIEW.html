@@ -1156,7 +1156,7 @@ body.coinAlt #altAutoControl{display:none!important}
 </dialog>
 <dialog id="botActivityDialog" class="coinDialog botActivityDialog">
  <div class="auditHeader"><h2>Nhật ký hoạt động bot · Live</h2><button type="button" id="closeBotActivity">Đóng</button></div>
- <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
+ <div class="auditTools"><label>Mã giao dịch<select id="auditSymbol"><option value="ALL">Tất cả mã</option></select></label><label>Nhóm sự kiện<select id="auditFilter"><option value="ALL">Tất cả sự kiện</option><option value="SIGNAL">Tín hiệu</option><option value="ORDER">Lệnh / SL / TP</option><option value="RECONCILE">Đối soát tự động</option><option value="ERROR">Bỏ qua / lỗi / hủy</option></select></label><button type="button" id="refreshBotActivity">Làm mới</button></div>
  <p class="small" id="auditStatus" role="status">Tín hiệu live từ WebSocket nến đóng M15. AUTO OFF vẫn ghi nhận tín hiệu và dừng mở vị thế mới. L/S lịch sử trên chart chỉ để tham chiếu.</p>
  <div class="auditScroll"><table><thead><tr><th>Thời gian VN</th><th>Mã</th><th>Sự kiện</th><th>Chi tiết / lý do</th><th>Order / Signal ID</th></tr></thead><tbody id="auditRows"></tbody></table></div>
 </dialog>
@@ -2427,7 +2427,7 @@ const unifiedUI=(()=>{
    if(!r.ok)throw Error(data.error||'Không đọc được nhật ký');
    if(symbol.value==='ALL')for(const e of data.events)if(![...symbol.options].some(o=>o.value===e.symbol))symbol.add(new Option(e.symbol,e.symbol));
    const list=by('auditRows');list.replaceChildren();
-   const rows=data.events.filter(e=>filter.value==='ALL'||(filter.value==='SIGNAL'?/SIGNAL|WARMUP|RESYNC/.test(e.type):filter.value==='ERROR'?/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type):/ENTRY|LIMIT|PROTECT|TP|FLAT|REVERSE/.test(e.type)));
+   const rows=data.events.filter(e=>filter.value==='ALL'||(filter.value==='RECONCILE'?/AUTO_RECONCILE|AUTO_PROTECTION|AUTO_EXIT/.test(e.type):filter.value==='SIGNAL'?/SIGNAL|WARMUP|RESYNC/.test(e.type):filter.value==='ERROR'?/SKIP|IGNORE|ERROR|FAIL|HALT|CANCEL|EXPIRED|CRITICAL/.test(e.type):/ENTRY|LIMIT|PROTECT|TP|FLAT|REVERSE/.test(e.type)));
    for(const e of rows){
     const tr=document.createElement('tr');
     const detail=[e.message,e.side,e.orderType,e.quantity!=null?'KL '+e.quantity:'',e.price!=null?'Giá '+e.price:'',e.executedQty!=null?'Khớp '+e.executedQty:'',e.status,e.triggerPrice!=null?'Trigger '+e.triggerPrice:'',e.signalDelayMs!=null?'Nhận sau đóng nến '+e.signalDelayMs+' ms':'',e.queueWaitMs!=null?'Chờ xử lý '+e.queueWaitMs+' ms':'',e.localClockOffsetMs!=null?'Giờ Binance − giờ máy '+e.localClockOffsetMs+' ms':''].filter(Boolean).join(' · ');

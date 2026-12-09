@@ -2,6 +2,7 @@
 // and the specific take-profit fill. The caller owns the per-symbol busy lock.
 import {existsSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
+import {recordedProtectionLeg} from './futures-managed-stop.mjs';
 import {roundTick} from './futures-sizing.mjs';
 
 const active=new Set(['NEW','ACCEPTED','PENDING_NEW']);
@@ -62,7 +63,7 @@ function loadOwned(s){
   requireProof(leg&&['SL','TP1','TP2','TP3'].includes(leg.role)&&!roles.has(leg.role)&&
    id(leg.id)&&!legs.has(String(leg.id))&&positive(leg.triggerPrice)&&
    (leg.role==='SL'?[0,1,2].includes(step)&&(!step||(leg.reduceOnly===true&&positive(leg.qty))):positive(leg.qty))&&
-   leg.clientId===(leg.role==='SL'&&step?stepClientId(e,step):prefix(e)+'-'+leg.role),'định danh SL/TP không khớp');
+   recordedProtectionLeg(e,leg),'định danh SL/TP không khớp');
   roles.add(leg.role);legs.set(String(leg.id),leg);
  }
  return {cp,e,legs,manual:recordedManual};

@@ -17,7 +17,7 @@ export function isEntryPrefix(symbol,clientId){
  return pattern.test(clientId||'');
 }
 
-export async function verifyAlreadyClosedProtection(service,managed,intent){
+export async function verifyAlreadyClosedProtection(service,managed,intent,{allowOwnedOrphans=false}={}){
  const symbol=service.symbol,api=service.api,phase=intent?.phase;
  const reason=message=>Error(symbol+' · '+(phase||'thiếu intent')+' · '+message);
  const {entry,expected,closeSide}=reversalProtection(service,managed);
@@ -50,7 +50,13 @@ export async function verifyAlreadyClosedProtection(service,managed,intent){
   throw reason('Binance chưa xác nhận đúng lệnh vào OCC đã khớp đủ');
  if(manual||emergency)
   await verifyExitIntent(api,symbol,entry,expected,closeSide,intent,reason);
- await verifyEmptySymbol(service);
+ if(allowOwnedOrphans){
+  for(let i=0;i<2;i++){
+   const a=await service.inspect();
+   if(a.symbol!==symbol||a.positionSourcesAgree!==true||a.positionBTC!==0||a.accountPositionBTC!==0||a.dualSidePosition!==false||a.openOrders!==0)
+    throw reason('Binance chưa xác nhận FLAT');
+  }
+ }else await verifyEmptySymbol(service);
  if(service.api!==api||service.symbol!==symbol)throw reason('Kết nối đã thay đổi trong lúc đối soát');
 }
 

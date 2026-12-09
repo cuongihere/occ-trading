@@ -1,6 +1,6 @@
 // Informational four-line SL/TP estimate. Uses the exact BTCUSDT lot rounding
 // and tick rules as the live order planner. Does not place or confirm orders.
-import {validateLiveConfig,sizeBTC,floorStep,roundTick,liveTargets} from './futures-sizing.mjs';
+import {validateLiveConfig,sizeBTC,splitTakeProfitLots,roundTick,liveTargets} from './futures-sizing.mjs';
 const finitePositive=x=>x!=null&&Number.isFinite(Number(x))&&Number(x)>0?Number(x):null;
 const round=x=>Number(x.toFixed(8));
 export function projectCompactSLTP({position=null,config,filters,referencePrice=null,availableUSDT=null}){
@@ -15,8 +15,8 @@ export function projectCompactSLTP({position=null,config,filters,referencePrice=
  let qty,legs;
  if(open){
   qty=Number(position.quantityBTC);
-  const q1=floorStep(qty*c.tp1Qty/100,step),q2=floorStep(qty*c.tp2Qty/100,step);
-  legs=[q1,q2,round(qty-q1-q2)];
+  try{legs=splitTakeProfitLots(qty,step,c);}
+  catch(error){return {status:'unavailable',reason:error.message};}
  }else{
   try{
    const plan=sizeBTC({entry,availableUSDT:Number(availableUSDT),step,

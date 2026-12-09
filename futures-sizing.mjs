@@ -20,7 +20,25 @@ export function validateLiveConfig(value){
   throw Error('Dời SL theo TP yêu cầu khoảng giá tăng dần TP1 < TP2 < TP3.');
  return c;
 }
-const digits=step=>{const s=String(step);if(s.includes('e-'))return Math.min(12,Number(s.split('e-')[1]));return (s.split('.')[1]||'').length;};
+const digits=value=>{
+ const [mantissa,exponent=0]=String(value).split('e');
+ return Math.max(0,(mantissa.split('.')[1]||'').length-Number(exponent));
+};
+// Use integer lots for allocation so TP3 closes every lot left after TP1/TP2.
+export function splitTakeProfitLots(qty,step,{tp1Qty,tp2Qty}){
+ const lots=Math.round(qty/step),places=digits(step);
+ const quantity=units=>Number((units*step).toFixed(places));
+ if(!(qty>0&&step>0)||places>12||!Number.isSafeInteger(lots)||quantity(lots)!==qty)
+  throw Error('Filled quantity cannot be expressed exactly in Binance lot steps');
+ const part=percent=>{
+  const [mantissa,exponent=0]=String(percent).split('e');
+  const decimals=(mantissa.split('.')[1]||'').length-Number(exponent);
+  const units=BigInt(lots)*BigInt(mantissa.replace('.',''));
+  return Number(decimals>=0?units/(100n*10n**BigInt(decimals)):units*10n**BigInt(-decimals)/100n);
+ };
+ const first=part(tp1Qty),second=part(tp2Qty);
+ return [first,second,lots-first-second].map(quantity);
+}
 export function floorStep(v,step){
  v=finite(v,'size');step=finite(step,'step');
  if(v<0||step<=0)throw Error('Invalid size/step');
@@ -45,9 +63,9 @@ export function sizeBTC({entry,availableUSDT,step,minQty,minNotional,maxQty=Infi
  const qty=floorStep(notional/entry,step);
  if(qty<minQty||qty*entry<minNotional)throw Error('Order smaller than Binance minimum qty/notional');
  if(Number.isFinite(maxQty)&&qty>maxQty)throw Error('Order larger than Binance maximum quantity');
- const a=floorStep(qty*c.tp1Qty/100,step),b=floorStep(qty*c.tp2Qty/100,step),d=floorStep(qty-a-b,step);
- if([a,b,d].some(x=>x<minQty))throw Error('Each of TP1/TP2/TP3 must meet Binance minimum BTC quantity. Increase margin or leverage.');
- return {notional,qty,legs:[a,b,d]};
+ const legs=splitTakeProfitLots(qty,step,c);
+ if(legs.some(x=>x<minQty))throw Error('Each of TP1/TP2/TP3 must meet Binance minimum BTC quantity. Increase margin or leverage.');
+ return {notional,qty,legs};
 }
 
 /**

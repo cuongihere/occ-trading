@@ -116,6 +116,60 @@ test('Accepted cancellation with a lost DELETE ACK is cleared from terminal read
  assert.equal(algoPosts(state).length,0);assert.equal(s.armed,false);
 });
 
+test('automatic reconciliation retries only an expired cancellation of the same live LIMIT, even when the retry ACK is lost',async t=>{
+ const {s,state,api}=await setup(t);
+ await s.signal(signal,true);
+ let now=api.exchangeNow(),deletes=0;
+ api.exchangeNow=()=>now;
+ intercept(api,async(request,next)=>{
+  if(request.path==='/fapi/v1/time')return {ok:true,status:200,json:async()=>({serverTime:now})};
+  if(request.method==='DELETE'&&request.path==='/fapi/v1/order'){
+   const saved=intent(s);
+   assert.equal(saved.phase,'LIMIT_CANCEL_SENDING');assert.equal(saved.cancelAttemptAt,now);
+   assert.equal(saved.cancelObservedAt,null);
+   assert.equal(request.p.orderId,String(state.entry.orderId));assert.equal(request.p.origClientOrderId,state.entry.clientOrderId);
+   if(++deletes===1)throw Error('Cancel never reached exchange');
+   await next();throw Error('Cancel accepted but response lost');
+  }
+  return next();
+ });
+ await assert.rejects(s.cancelOpenLimit(),/unknown/);
+ now+=15000;
+ await assert.rejects(s.autoReconcile(),/Đợi Binance/);
+ assert.equal(deletes,1);
+ now++;
+ await assert.rejects(s.autoReconcile(),/unknown/);
+ assert.equal(deletes,2);assert.equal(state.entry.status,'CANCELED');
+ assert.equal((await s.autoReconcile()).status,'clean');
+ assert.equal(s.pendingLimit,null);assert.equal(s.halted,false);assert.equal(s.armed,false);
+ assert.equal(intent(s).phase,'CLEARED');assert.equal(deletes,2);assertOneEntry(state);
+});
+
+test('restarted legacy cancel waits a full Binance window and requires the same order on both signed endpoints',async t=>{
+ const {s,state,api}=await setup(t);
+ await s.signal(signal,true);
+ s.saveIntent({...s.pendingLimit,phase:'LIMIT_CANCEL_SENDING'});
+ const restored=await restart(s,api);
+ let now=api.exchangeNow(),wrong=true;
+ api.exchangeNow=()=>now;
+ intercept(api,async(request,next)=>{
+  if(request.path==='/fapi/v1/time')return {ok:true,status:200,json:async()=>({serverTime:now})};
+  if(wrong&&request.path==='/fapi/v1/openOrders')
+   return {ok:true,status:200,json:async()=>[{...state.entry,clientOrderId:'manual-limit'}]};
+  return next();
+ });
+ await assert.rejects(restored.autoReconcile(),/Đã ghi mốc/);
+ assert.equal(intent(restored).cancelObservedAt,now);
+ now+=15000;
+ await assert.rejects(restored.autoReconcile(),/Đợi Binance/);
+ now++;
+ await assert.rejects(restored.autoReconcile(),/không đúng orderId/);
+ assert.equal(cancels(state).length,0);assert.ok(restored.pendingLimit);
+ wrong=false;
+ assert.equal((await restored.autoReconcile()).status,'clean');
+ assert.equal(cancels(state).length,1);assert.equal(restored.halted,false);assertOneEntry(state);
+});
+
 test('A full fill racing an uncertain DELETE is protected once from terminal readback',async t=>{
  const {s,state,api,fill}=await setup(t);
  await s.signal(signal,true);

@@ -102,3 +102,26 @@ test('restart from STOP / TP checkpoint remains halted and cannot place duplicat
  assert.equal(f.actions.filter(x=>x.method==='POST').length,4);
  assert.equal(alerts[0].level,'CRITICAL');
 });
+
+test('a delayed SL/TP readback retries only the GET; string true also confirms Binance protection',async()=>{
+ const f=fixture({mutateStop:o=>({...o,closePosition:String(o.closePosition),reduceOnly:String(o.reduceOnly)})});
+ const get=f.c.api.get.bind(f.c.api);
+ let miss=true;
+ f.c.api.get=async(path,params)=>{
+  const rows=await get(path,params);
+  if(path.endsWith('/openAlgoOrders')&&rows.length===3&&miss){miss=false;return rows.slice(0,2);}
+  return rows;
+ };
+ assert.equal((await f.c.protectConfirmedEntry(input)).tps.length,3);
+ assert.equal(f.actions.filter(a=>a.method==='POST').length,4);
+});
+test('a definite Binance rejection is journaled distinctly from an unknown POST',async()=>{
+ for(const [message,expected] of [['Binance POST /fapi/v1/algoOrder HTTP 400 (code -2021): Order would immediately trigger.',true],['Network timeout',undefined]]){
+  const f=fixture(),post=f.c.api.post.bind(f.c.api);
+  f.c.api.post=async(path,p)=>{if(p.clientAlgoId.endsWith('-TP3'))throw Error(message);return post(path,p);};
+  await assert.rejects(f.c.protectConfirmedEntry(input));
+  assert.equal(f.c.state.inFlight.rejected,expected);
+  assert.equal(f.c.state.inFlight.request.clientAlgoId,input.clientPrefix+'-TP3');
+  assert.equal(f.c.state.inFlight.request.quantity,'0.012');
+ }
+});

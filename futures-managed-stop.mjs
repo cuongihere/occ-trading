@@ -9,8 +9,10 @@ export function recordedProtectionLeg(entry, leg) {
  if (!entry || !leg?.id || !['SL', 'TP1', 'TP2', 'TP3'].includes(leg.role)) return false;
  const prefix = entry.algoPrefix || entry.clientPrefix;
  if (!prefix) return false;
- if (leg.step == null) return leg.clientId === `${prefix}-${leg.role}`;
- return isSteppedStop(leg) && !!entry.clientPrefix && leg.clientId === `${entry.clientPrefix}-SL${leg.step}` &&
+ const repaired = typeof leg.clientId === 'string' && leg.clientId.startsWith(prefix + '-') &&
+  new RegExp('^R[0-9a-f]{6}-' + leg.role + '$').test(leg.clientId.slice(prefix.length + 1));
+ if (leg.step == null) return repaired || leg.clientId === `${prefix}-${leg.role}`;
+ return isSteppedStop(leg) && !!entry.clientPrefix && (repaired || leg.clientId === `${entry.clientPrefix}-SL${leg.step}`) &&
   leg.reduceOnly === true && Number.isFinite(leg.qty) && leg.qty > 0 &&
   Number.isFinite(leg.triggerPrice) && leg.triggerPrice > 0;
 }

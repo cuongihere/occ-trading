@@ -74,7 +74,7 @@ for(const accepted of [true,false])test('Interrupted final Algo cleanup, accepte
 for(const acceptRetry of [true,false])test('After the receive window one exactly proven orphan DELETE may be retried, accepted='+acceptRetry,async t=>{
  const fx=await moved(t),{s,state,api}=fx,fetchFn=api.fetchFn;
  fx.fillLeg('SL1');
- let target=null,count=0,offset=0;
+ let target=null,count=0,offset=0,allowRecovery=false;
  api.fetchFn=async(url,opts)=>{
   const u=new URL(url);
   if(u.pathname==='/fapi/v1/time')return {ok:true,status:200,json:async()=>({serverTime:Date.now()+offset})};
@@ -83,7 +83,7 @@ for(const acceptRetry of [true,false])test('After the receive window one exactly
    if(target===null)target=id;
    if(id===target){
     count++;
-    if(count===1||!acceptRetry)throw Error('The exchange never received this DELETE');
+    if(count===1||(!acceptRetry&&!allowRecovery))throw Error('The exchange never received this DELETE');
     assert.ok(saved(s.intentPath).retryAt>saved(s.intentPath).exchangeSentAt+15000);
    }
   }
@@ -101,6 +101,11 @@ for(const acceptRetry of [true,false])test('After the receive window one exactly
   await again.connect({apiKey:'mock-xau-key',apiSecret:'mock-xau-secret',environment:'production'});
   await assert.rejects(again.checkBinanceAndReconcile());
   assert.equal(count,2);assert.equal(again.armed,false);
+  await assert.rejects(again.autoReconcile(),/Đợi Binance/);assert.equal(count,2);
+  offset=60000;allowRecovery=true;
+  assert.equal((await again.autoReconcile()).status,'clean');assert.equal(count,3);
+  assert.equal(again.halted,false);assert.equal(again.armed,false);
+  assert.equal(saved(again.intentPath).phase,'CLEARED');
  }
 });
 

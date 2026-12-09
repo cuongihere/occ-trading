@@ -160,3 +160,24 @@ test('A reattached monitor never cancels a foreign exit or MARKET-closes an unve
  assert.equal(state.qty,quantity);assert.deepEqual(state.algos,[manualExit]);
  assert.deepEqual(mutations(state,start),[]);
 });
+
+test('active AUTO cannot MARKET-close an outside same-side replacement when the managed STOP disappears',async t=>{
+ const {s,state}=await steppedTrade(t,{enabled:false});
+ // The old position closed and the trader reopened the same amount and side
+ // between polls. A look-up of the old entry still succeeds in that situation.
+ state.algos=[];
+ const replacementQty=state.qty,from=state.calls.length;
+ assert.ok(replacementQty>0);assert.equal(s.armed,true);
+ await s.monitor();
+ assert.equal(s.needsProtectionAudit,true);assert.equal(s.halted,true);
+ assert.deepEqual(mutations(state,from),[]);
+ assert.equal(state.qty,replacementQty);
+});
+
+test('after TP1 fill the monitor requests prompt repair of a canceled TP2 without treating TP1 as missing protection',async t=>{
+ const {s,state,findLeg,fillLeg}=await steppedTrade(t,{enabled:false});
+ fillLeg('TP1');await s.monitor();assert.ok(!s.needsProtectionAudit);
+ const tp2=findLeg('TP2');state.algos=state.algos.filter(row=>row!==tp2);
+ const since=state.calls.length;await s.monitor();
+ assert.equal(s.needsProtectionAudit,true);assert.deepEqual(mutations(state,since),[]);
+});

@@ -412,7 +412,7 @@ test('App safely clears only OCC checkpoint orphaned SL TP after FLAT and persis
  assert.match(html,/request\('history-refresh'\)/);
  assert.match(server,/control\/live\/history-refresh/);
  assert.match(server,/periodically\('Binance OCC history',60000,\(\)=>browserFutures\.refreshRealHistory\(\)\)/);
- assert.match(svc,/async reconcileVerifiedClosedPosition\(\{internalLock=false\}=\{\}\)/);
+ assert.match(svc,/async reconcileVerifiedClosedPosition\(\{internalLock=false,auto=false\}=\{\}\)/);
  assert.match(svc,/STALE_ALGO_CANCEL_SENDING/);
  assert.match(svc,/algo\.clientAlgoId!==old\.clientId/);
  assert.match(svc,/positionBTC!==0/);
@@ -457,7 +457,7 @@ test('Windows portable bundles the LIMIT executor imported by Futures service',(
  assert.match(pollLimits,/for\(const \[symbol,s\] of this\.sessions\(\)\)if\(s\.api&&s\.pendingLimit\)/);
  assert.match(pollLimits,/await this\.runMaintenance\(symbol,'pollLimit'\)/);
  const maintenance=portfolio.slice(portfolio.indexOf('runMaintenance(symbol,method)'),portfolio.indexOf('async pollLimits()'));
- assert.match(maintenance,/this\.serial\(async\(\)=>\{const s=this\.get\(symbol\);if\(s\?\.api\)return s\[method\]\(\)/);
+ assert.match(maintenance,/this\.serial\(async\(\)=>\{\s*const s=this\.get\(symbol\);\s*if\(!s\?\.api\)return;[\s\S]*?await s\[method\]\(\)/);
 });
 
 test('Trade sidebar preserves separate API, live quote and scoped Auto settings controls',()=>{

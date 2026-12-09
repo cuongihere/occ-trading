@@ -79,6 +79,24 @@ for(const suffix of ['SL1','SL2'])test('Verified '+suffix+' exit backfills as SL
   ledger.close();
  }
 });
+test('Repaired Algo executions are attributed to the original OCC entry after restart',async t=>{
+ const ledger=new LiveStatsLedger(pathFor(t)),api=reader(),get=api.get.bind(api);
+ const client=prefix+'-R11aa00-TP3';
+ api.get=async(path,params)=>{
+  const rows=await get(path,params);
+  if(path==='/fapi/v1/allAlgoOrders')return rows.map(row=>({...row,orderType:'TAKE_PROFIT_MARKET',clientAlgoId:client,reduceOnly:true}));
+  return rows;
+ };
+ try{
+  const first=await syncOCCLiveHistory(api,ledger);
+  assert.equal(first.report.summary.closed,1);
+  assert.deepEqual(first.report.positions[0].exitReasons,['TP3']);
+  const saved=ledger.orders().find(row=>row.order_id==='202');
+  assert.equal(saved.group_id,prefix);
+  assert.equal(saved.client_id,client);
+  assert.equal((await syncOCCLiveHistory(api,ledger)).newFills,0);
+ }finally{ledger.close();}
+});
 test('Unknown manual orders never appear in OCC stats',async t=>{
  const ledger=new LiveStatsLedger(pathFor(t));
  const api=reader();

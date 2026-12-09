@@ -7,6 +7,7 @@ import {draftProtectedOrder} from './futures-order-plan.mjs';
 import {roundTick} from './futures-sizing.mjs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
 import {ProtectionCoordinator} from './futures-protection-orchestrator.mjs';
+import {isEntryPrefix} from './futures-closed-checkpoint.mjs';
 
 const completed=new Set(['FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH']);
 const live=new Set(['NEW','PARTIALLY_FILLED']);
@@ -37,6 +38,42 @@ export async function readVerifiedLimit(s,p){
    {orderId:p.orderId,clientId:p.clientId,status:o.status});
  }
  return o;
+}
+// The transport gives mutations a 5s recvWindow. A missing acknowledgement
+// can be followed by a second DELETE only for the same still-working order.
+async function verifyCancelRetry(s,p,order){
+ const intent=JSON.parse(readFileSync(s.intentPath,'utf8'));
+ const validTime=n=>Number.isSafeInteger(n)&&n>0;
+ if(!s.busy||s.environment!=='production'||s.pendingLimit!==p||intent?.phase!=='LIMIT_CANCEL_SENDING'||
+    (intent.symbol||'BTCUSDT')!==s.symbol||!isEntryPrefix(s.symbol,intent.clientId)||
+    !['LONG','SHORT'].includes(intent.side)||!(Number(intent.price)>0&&Number(intent.qty)>0)||
+    String(intent.orderId)!==String(p.orderId)||intent.clientId!==p.clientId||
+    intent.side!==p.side||Number(intent.price)!==Number(p.price)||Number(intent.qty)!==Number(p.qty)||
+    (intent.accountKeyFingerprint!=null&&(typeof s.api.key!=='string'||
+     intent.accountKeyFingerprint!==createHash('sha256').update(s.api.key).digest('hex'))))
+  throw Error('Checkpoint hủy LIMIT không khớp mã, tài khoản hoặc định danh lệnh OCC');
+ const now=(await s.api.get('/fapi/v1/time')).serverTime;
+ if(!validTime(now))throw Error('Chưa xác minh được thời gian Binance để đối soát lần hủy LIMIT trước');
+ if(intent.cancelObservedAt==null){
+  // Older checkpoints and processes interrupted mid-DELETE have no reliable
+  // upper bound on its signed timestamp. Start a full window on Binance time.
+  s.saveIntent({...intent,cancelObservedAt:now});
+  throw Error('Đã ghi mốc Binance; đợi yêu cầu hủy LIMIT trước hết hạn');
+ }
+ if(!validTime(intent.cancelObservedAt)||(intent.cancelAttemptAt!=null&&!validTime(intent.cancelAttemptAt))||
+    now-Math.max(intent.cancelObservedAt,intent.cancelAttemptAt||0)<=15000)
+  throw Error('Đợi Binance xác nhận yêu cầu hủy LIMIT trước');
+ const open=await s.api.get('/fapi/v1/openOrders',{symbol:s.symbol});
+ const rows=Array.isArray(open)?open.filter(o=>String(o?.orderId)===String(p.orderId)||o?.clientOrderId===p.clientId):[];
+ if(rows.length!==1)throw Error('Binance chưa xác nhận đúng một LIMIT OCC đang mở');
+ for(const row of [order,rows[0]]){
+  checkOrder(row,p);
+  if(!live.has(row.status)||row.status!==order.status||Number(row.executedQty)!==Number(order.executedQty)||
+     Number(row.price)!==Number(p.price)||Number(row.origQty)!==Number(p.qty)||
+     ![false,'false'].includes(row.reduceOnly)||![false,'false'].includes(row.closePosition)||
+     (intent.goodTillDate!=null&&Number(row.goodTillDate)!==Number(intent.goodTillDate)))
+   throw Error('Chi tiết LIMIT đang mở đã thay đổi; chờ Binance xác nhận lại');
+ }
 }
 // A terminal entry's executedQty is historical, not its remaining position.
 // The operator may have closed it on Binance while OCC was halted/offline.
@@ -139,7 +176,7 @@ export function installLimitEntry(BrowserFutures){
   const goodTillDate=Math.floor((exchangeNow+660000)/1000)*1000;
   if(!Number.isSafeInteger(exchangeNow)||exchangeNow<=0||!Number.isSafeInteger(goodTillDate))
    throw Error('Giờ Binance không hợp lệ; chưa gửi LIMIT');
-  const p={symbol:this.symbol,phase:'LIMIT_SENDING',clientId,side,qty:plan.qtyBTC,price,signalId:signal.id,
+  const p={symbol:this.symbol,phase:'LIMIT_SENDING',clientId,side,qty:plan.qtyBTC,price,protectionSettings:this.config,signalId:signal.id,
     signalBarTime:Number(signal.barTime),signalClose:Number(signal.candleClose),
     signalTriggerPrice:Number(signal.triggerPrice),signalCrossMA:Number(signal.crossPrice),
    orderId:null,startedAt:now,expiresAt:now+c.limitWaitSeconds*1000,goodTillDate,
@@ -271,7 +308,7 @@ export function installLimitEntry(BrowserFutures){
   this.saveIntent({phase:'CLEARED',at:Date.now()});
   this.log('LIMIT_PARTIAL_CLOSED','LIMIT '+this.symbol+' khớp '+qty+'; đã chốt reduceOnly, chờ tín hiệu mới');
  };
- BrowserFutures.prototype.monitorPendingLimit=async function({cancelNow=false,allowClosedPosition=false}={}){
+ BrowserFutures.prototype.monitorPendingLimit=async function({cancelNow=false,allowClosedPosition=false,retryConfirmedCancel=false}={}){
   if(this.connecting)throw Error('Đang xác minh kết nối và Order ID; chưa được đối soát LIMIT');
   if(!this.pendingLimit||!this.api)return;
   const p=this.pendingLimit;
@@ -280,18 +317,27 @@ export function installLimitEntry(BrowserFutures){
    let o=await readVerifiedLimit(this,p);
    if(completed.has(o.status))return await this.finalizeLimit(o,{allowClosedPosition});
    if(!live.has(o.status))throw Error('Binance LIMIT trạng thái không rõ '+o.status);
-   if(this.limitCancelUncertain)
-    throw Error('Lần hủy LIMIT trước không rõ kết quả; không gửi hủy lần hai. Kiểm tra và hủy thủ công trên Binance trước khi đối soát.');
+   if(this.limitCancelUncertain){
+    if(!retryConfirmedCancel)throw Error('Lần hủy LIMIT trước không rõ kết quả; không gửi hủy lần hai khi chưa tự đối soát trên Binance');
+    await verifyCancelRetry(this,p,o);
+    cancelNow=true;
+   }
    if(!cancelNow&&Date.now()<p.expiresAt&&o.status==='NEW')return;
    // Partial fills also trigger immediate cancellation so the size cannot
    // increase after a STOP is installed.
-   const reason=cancelNow?'Người dùng tắt AUTO / yêu cầu hủy':o.status==='PARTIALLY_FILLED'?'Khớp một phần: ngăn tăng vị thế':'Hết thời gian chờ LIMIT';
+   const reason=this.limitCancelUncertain?'Đối soát xác minh LIMIT vẫn mở sau lần hủy trước':
+    cancelNow?'Người dùng tắt AUTO / yêu cầu hủy':o.status==='PARTIALLY_FILLED'?'Khớp một phần: ngăn tăng vị thế':'Hết thời gian chờ LIMIT';
    this.log('LIMIT_CANCEL_SENDING',reason,{reason,orderId:p.orderId,clientId:p.clientId,status:o.status,executedQty:Number(o.executedQty)});
-   this.saveIntent({...p,phase:'LIMIT_CANCEL_SENDING'});
+   const cancelTime=()=>this.api.exchangeNow?.()??Date.now();
+   const cancelIntent={...p,phase:'LIMIT_CANCEL_SENDING',cancelAttemptAt:cancelTime(),cancelObservedAt:null};
+   this.saveIntent(cancelIntent);
    this.limitCancelUncertain=true;
    mutated=true;
-   await this.api.del('/fapi/v1/order',{
-    symbol:this.symbol,orderId:p.orderId,origClientOrderId:p.clientId});
+   try{
+    await this.api.del('/fapi/v1/order',{symbol:this.symbol,orderId:p.orderId,origClientOrderId:p.clientId});
+   }finally{
+    this.saveIntent({...cancelIntent,cancelObservedAt:Math.max(cancelIntent.cancelAttemptAt,cancelTime())});
+   }
    o=await readVerifiedLimit(this,p);
    if(!completed.has(o.status))throw Error('LIMIT chưa dừng sau cancel');
    await this.finalizeLimit(o,{allowClosedPosition});

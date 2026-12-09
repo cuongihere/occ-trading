@@ -2,7 +2,7 @@
 // Every trade is identified through a Binance orderId and verified OCCBTC client prefix.
 import {syncKnownOrderFills} from './binance-live-stats.mjs';
 const ROOT=/^OCC(?:BTC|M)-[0-9a-f]{14}$/;
-const ALGO=/^(OCC(?:BTC|M)-[0-9a-f]{14})-(SL[12]?|TP[123])$/;
+const ALGO=/^(OCC(?:BTC|M)-[0-9a-f]{14})(?:-R[0-9a-f]{6})?-(SL[12]?|TP[123])$/;
 const numericOrder=v=>/^[1-9][0-9]{0,23}$/.test(String(v??''))?String(v):null;
 const sideFor=side=>side==='LONG'?'BUY':side==='SHORT'?'SELL':null;
 // Binance allOrders/allAlgoOrders default to RECENT 7 DAYS even with limit 1000.
@@ -255,14 +255,19 @@ export async function syncOCCLiveHistory(api,ledger,inputs={}){
 }
 
 const DAY=86400000,PNL_WINDOW=6*DAY;
+// Binance evaluates retention when the request arrives. Its rolling cutoff
+// can move while discovery is reading the recent page and its Algo children.
+const retainedFrom=exchangeTime=>Math.max(1,exchangeTime-90*DAY+60000);
+const orderRetentionError=message=>/\/fapi\/v1\/all(?:Algo)?Orders\b[^\n]*\(code -4166\)/.test(message);
 // Backfill exchange ownership and executions from oldest to newest, so an
 // algo created in one window can own a fill in a later one. Preserve local
 // executions forever. The exchange only serves recent order / trade history.
-export async function syncOCCPnlHistory(api,ledger,{now=Date.now(),recentOnly=false,archived=false,checkpoint=null,intent=null}={}){
- const symbol=ledger.symbol,oldest=Math.max(1,now-90*DAY+1);
+export async function syncOCCPnlHistory(api,ledger,{now=api.exchangeNow?.()??Date.now(),recentOnly=false,archived=false,checkpoint=null,intent=null}={}){
+ const symbol=ledger.symbol,oldest=retainedFrom(now);
  const recent=ledger.historyMeta('occ_pnl_recent_end');
  const archivedAt=ledger.historyMeta('occ_pnl_archived_at');
- if(archived&&archivedAt&&archivedAt>=recent)return {archiveComplete:true,skipped:true,newFills:0,checkedAt:recent};
+ if(archived&&archivedAt&&archivedAt<=now&&archivedAt>=recent)return {archiveComplete:true,skipped:true,newFills:0,checkedAt:recent};
+ if(archivedAt>now)ledger.markOCCPnlWindow('occ_pnl_archived_at',0);
  let remaining=48,newFills=0;
  const reader={get(path,params){
   if(--remaining<0)throw Error('Tạm dừng đối chiếu P&L cho '+symbol+' ở giới hạn lượt đọc');
@@ -275,6 +280,8 @@ export async function syncOCCPnlHistory(api,ledger,{now=Date.now(),recentOnly=fa
    const window={startTime:start,now:end,maxCalls:16};
    const discovery=await discoverOCCOrderIds(reader,ledger,{symbol,window,
     checkpoint:includeOpen?checkpoint:null,intent:includeOpen?intent:null});
+   const expired=discovery.warnings.find(orderRetentionError);
+   if(expired)throw Error(expired);
    const trades=await fetchExchangeTrades7Days(reader,{symbol,startTime:start,now:end,maxCalls:16});
    newFills+=ledger.ingest(trades.rows);
    if(discovery.warnings.length)throw Error(discovery.warnings[0]);
@@ -289,38 +296,50 @@ export async function syncOCCPnlHistory(api,ledger,{now=Date.now(),recentOnly=fa
  }
  // A short overlap catches executions that take time to appear. Each
  // request, including known-order backfill, has explicit Binance time bounds.
- if(!archived||!recent){
+ if(!archived||!recent||recent>now){
   const overlap=Math.min(10*60000,Math.floor((ledger.historyMeta('occ_pnl_recent_span')||PNL_WINDOW)/8));
-  const start=Math.max(oldest,now-PNL_WINDOW+1,(recent||0)+1-overlap);
+  const start=Math.max(oldest,now-PNL_WINDOW+1,(recent<=now?recent:0)+1-overlap);
   const end=await collect(Math.min(start,now),now,true);
   ledger.markOCCPnlWindow('occ_pnl_recent_end',end);
   if(recentOnly)return {newFills,checkedAt:end};
  }
  const completed=ledger.historyMeta('occ_pnl_history_completed_at');
- if(completed&&!archived&&now-completed<7*DAY)return {newFills,checkedAt:now};
+ if(completed&&completed<=now&&!archived&&now-completed<7*DAY)return {newFills,checkedAt:now};
  // Refresh the historical sweep weekly to find long-lived conditionals that
  // filled after their creation window was first scanned.
- let cursor=ledger.historyMeta('occ_pnl_history_end');
- if(completed){
-  cursor=oldest-1;
-  ledger.markOCCPnlWindow('occ_pnl_history_end',cursor);
-  ledger.markOCCPnlWindow('occ_pnl_history_completed_at',0);
+ const previousEnd=ledger.historyMeta('occ_pnl_history_end');
+ const cursor=!completed&&previousEnd<=now?previousEnd:null;
+ let start=Math.min(now,Math.max(oldest,(cursor||0)+1)),end;
+ try{end=await collect(start,now,false);}
+ catch(error){
+  if(!orderRetentionError(error.message))throw error;
+  // Correct a stale PC clock or a slow pass from the exchange's public clock.
+  // Retry this read once, and only if the rejected boundary has actually aged out.
+  const {serverTime}=await reader.get('/fapi/v1/time',{});
+  if(!Number.isSafeInteger(serverTime)||serverTime<=0||start>serverTime-90*DAY)throw error;
+  start=retainedFrom(serverTime);
+  if(start>now)throw error;
+  end=await collect(start,now,false);
  }
- const start=Math.min(now,Math.max(oldest,(cursor||0)+1));
- const end=await collect(start,now,false);
+ // A PC can be off longer than the retention horizon. Record where verified
+ // coverage resumes, without deleting fills already stored before that date.
+ if(start!==cursor+1||!ledger.historyMeta('occ_pnl_history_start'))
+  ledger.markOCCPnlWindow('occ_pnl_history_start',start);
+ if(completed)ledger.markOCCPnlWindow('occ_pnl_history_completed_at',0);
  ledger.markOCCPnlWindow('occ_pnl_history_end',end);
  if(end===now){
   ledger.markOCCPnlWindow('occ_pnl_history_completed_at',now);
   if(archived)ledger.markOCCPnlWindow('occ_pnl_archived_at',now);
  }
- return {newFills,checkedAt:now,archiveComplete:archived&&end===now};
+ return {newFills,checkedAt:now,historyStartAt:ledger.historyMeta('occ_pnl_history_start'),
+  historyEndAt:end,archiveComplete:archived&&end===now};
 }
 
 // Share the background request budget across all symbols. This worker never
 // holds the execution coordinator; slow history reads cannot queue orders.
 export function createOCCPnlHistoryPoll(portfolio){
  let running=false,lastSymbol=null;
- const lastAttempt=new Map();
+ const nextAttempt=new Map();
  return async()=>{
   if(running)return;
   running=true;
@@ -330,12 +349,16 @@ export function createOCCPnlHistoryPoll(portfolio){
    for(let n=0;n<symbols.length;n++){
     const symbol=symbols[(cursor+1+n)%symbols.length],s=sessions.get(symbol);
     if((!s.archived&&(!s.api||s.busy||s.connecting||s.historySyncTask))||
-       now-(lastAttempt.get(symbol)||0)<60000)continue;
-    lastSymbol=symbol;lastAttempt.set(symbol,now);
+       now<(nextAttempt.get(symbol)||0))continue;
+    lastSymbol=symbol;
+    // Unavailable history must not consume the next poll for other markets
+    // or produce identical audit errors every minute.
+    nextAttempt.set(symbol,now+15*60000);
     const result=await s.refreshOCCPnlHistory({archived:s.archived===true});
+    if(result!==null)nextAttempt.set(symbol,now+60000);
     if(!s.archived||!result?.skipped)break;
    }
-   for(const symbol of lastAttempt.keys())if(!sessions.has(symbol))lastAttempt.delete(symbol);
+   for(const symbol of nextAttempt.keys())if(!sessions.has(symbol))nextAttempt.delete(symbol);
   }finally{running=false;}
  };
 }

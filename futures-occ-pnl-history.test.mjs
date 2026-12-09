@@ -97,3 +97,97 @@ test('Lightweight background scan rotates without depending on selected tabs or 
  release();await pending;await poll();
  assert.deepEqual(calls,['archived','one','two']);
 });
+
+test('A saved cursor outside retention resumes inside the exchange clock window and preserves older verified fills',async t=>{
+ const ledger=database(t)(),source=records(),submitted=now+8*60000;
+ const ancient=order(80,'BUY',1,now-130*DAY),oldFill=fill(81,ancient,ancient.time,0,.4);
+ const api=mock(source,(path,p)=>{
+  if(path==='/fapi/v1/allOrders'&&p.startTime<submitted+8000-90*DAY)
+   throw Error('Binance GET /fapi/v1/allOrders HTTP 400 (code -4166): Search window is restricted to recent 90 days only.');
+  return null;
+ });
+ api.exchangeNow=()=>submitted;
+ try{
+  ledger.register({orderId:'80',groupId:root,clientId:root,role:'ENTRY',side:'BUY'});
+  ledger.ingest([oldFill]);
+  ledger.markOCCPnlWindow('occ_pnl_history_end',now-100*DAY);
+  const result=await syncOCCPnlHistory(api,ledger);
+  const reads=api.calls.filter(c=>c.path==='/fapi/v1/allOrders');
+  assert.equal(reads.length,2);
+  assert.ok(reads.every(c=>c.p.startTime>submitted+8000-90*DAY));
+  assert.equal(result.historyStartAt,reads[1].p.startTime);
+  assert.equal(result.historyEndAt,reads[1].p.endTime);
+  assert.equal(result.archiveComplete,false);
+  assert.equal(ledger.historyMeta('occ_pnl_history_completed_at'),null);
+  assert.equal(ledger.ingest([oldFill]),0,'old fill is still present and deduplicated');
+ }finally{ledger.close();}
+});
+
+test('A -4166 near the moving cutoff retries one verified range using Binance server time',async t=>{
+ const ledger=database(t)(),api=mock(records()),read=api.get.bind(api);
+ const serverTime=now+4*60000,historyStarts=[];
+ let clockReads=0;
+ api.get=async(path,p)=>{
+  if(path==='/fapi/v1/time'){clockReads++;return {serverTime};}
+  if(path==='/fapi/v1/allOrders'&&p.startTime<now-80*DAY){
+   historyStarts.push(p.startTime);
+   if(p.startTime<serverTime-90*DAY)throw Error('Binance GET /fapi/v1/allOrders HTTP 400 (code -4166)');
+  }
+  return read(path,p);
+ };
+ try{
+  const result=await syncOCCPnlHistory(api,ledger,{now});
+  assert.equal(clockReads,1);
+  assert.equal(historyStarts.length,2);
+  assert.equal(result.historyStartAt,historyStarts[1]);
+  assert.ok(result.historyStartAt>serverTime-90*DAY);
+  assert.equal(ledger.historyMeta('occ_pnl_history_completed_at'),null);
+  assert.ok(result.historyEndAt<now);
+ }finally{ledger.close();}
+});
+
+test('In-range -4166 does not skip unresolved history or mark an archive complete',async t=>{
+ const ledger=database(t)(),api=mock(records()),read=api.get.bind(api),cursor=now-27*DAY;
+ ledger.markOCCPnlWindow('occ_pnl_recent_end',now);
+ ledger.markOCCPnlWindow('occ_pnl_history_end',cursor);
+ let clockReads=0;
+ api.get=async(path,p)=>{
+  if(path==='/fapi/v1/time'){clockReads++;return {serverTime:now};}
+  if(path==='/fapi/v1/allOrders')throw Error('Binance GET /fapi/v1/allOrders HTTP 400 (code -4166)');
+  return read(path,p);
+ };
+ try{
+  await assert.rejects(syncOCCPnlHistory(api,ledger,{now,archived:true}),/-4166/);
+  assert.equal(clockReads,1);assert.equal(ledger.historyMeta('occ_pnl_history_end'),cursor);
+  assert.equal(ledger.historyMeta('occ_pnl_history_start'),null);
+  assert.equal(ledger.historyMeta('occ_pnl_archived_at'),null);
+ }finally{ledger.close();}
+});
+
+test('A broken history read backs off for fifteen minutes while healthy symbols keep rotating',async t=>{
+ t.mock.timers.enable({apis:['Date'],now});
+ const hits={good:0,bad:0};
+ const sessions=new Map([
+  ['bad',{api:{},refreshOCCPnlHistory:async()=>{hits.bad++;return null;}}],
+  ['good',{api:{},refreshOCCPnlHistory:async()=>{hits.good++;return {};}}]
+ ]);
+ const poll=createOCCPnlHistoryPoll({pnlHistorySessions:()=>sessions});
+ await poll();await poll();
+ t.mock.timers.tick(60000);await poll();
+ assert.deepEqual(hits,{good:2,bad:1});
+ t.mock.timers.tick(14*60000);await poll();
+ assert.equal(hits.bad,2);
+});
+
+test('Future cursors from a corrected PC clock cannot declare a complete archive',async t=>{
+ const ledger=database(t)(),api=mock(records()),future=now+20*DAY;
+ try{
+  for(const key of ['occ_pnl_recent_end','occ_pnl_archived_at','occ_pnl_history_end','occ_pnl_history_completed_at'])
+   ledger.markOCCPnlWindow(key,future);
+  const result=await syncOCCPnlHistory(api,ledger,{now,archived:true});
+  assert.equal(result.archiveComplete,false);
+  assert.ok(result.historyEndAt<now);
+  assert.equal(ledger.historyMeta('occ_pnl_recent_end'),now);
+  assert.equal(ledger.historyMeta('occ_pnl_history_completed_at'),null);
+ }finally{ledger.close();}
+});

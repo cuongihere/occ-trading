@@ -32,6 +32,7 @@ export class UnifiedPortfolio{
   this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
   this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
+  this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();
   this.lastScanAt=null;this.events=[];this.configError=null;
   const saved=existsSync(this.file)?JSON.parse(readFileSync(this.file,'utf8')):{symbols:[]};
   if(!Array.isArray(saved.symbols)||saved.symbols.length>MAX_ADDITIONAL_SYMBOLS)
@@ -288,19 +289,23 @@ export class UnifiedPortfolio{
   this.lock=task.catch(()=>{});
   return task;
  }
- async connectPeers(){
+ async connectPeers(onConnected){
   const source=this.btc.api;
   if(!source?.key||!source?.secret)throw Error('Kết nối API Futures trên BTC trước');
   let firstError;
   for(const peer of this.peers.values()){
    try{
     if(peer.connecting)throw Error(peer.symbol+' đang xác minh kết nối API');
-    if(peer.api&&peer.api.key===source.key&&peer.api.secret===source.secret)continue;
+    if(peer.api&&peer.api.key===source.key&&peer.api.secret===source.secret){
+     if(onConnected)await onConnected(peer);
+     continue;
+    }
     // A disconnected restarted LIMIT must verify its credentials and exact pending order.
     if(peer.armed||peer.busy||(peer.pendingLimit&&peer.api))
      throw Error(peer.symbol+' chưa thể đổi kết nối API');
     await peer.connect({apiKey:source.key,apiSecret:source.secret,
      environment:'production',remember:null});
+    if(onConnected)await onConnected(peer);
    }catch(error){
     // A failed connection must not strand open positions on later symbols.
     firstError??=error;
@@ -440,8 +445,48 @@ export class UnifiedPortfolio{
     if(event){latest.status=event.type;latest.message=event.message;}
     return result;
    }catch(e){log('SIGNAL_ERROR',e.message,{reason:e.message});throw e;}
-   finally{s.auditSignal=previous;}
+   finally{
+    s.auditSignal=previous;
+    if(s.halted)await this.reconcileSession(s,'Sau tín hiệu OCC');
+   }
   });
+ }
+ // Run under the same portfolio queue as entries, reversals and limit polling.
+ // A reconciliation failure on one symbol must not cancel the rest of the sweep.
+ async reconcileSession(s,reason){
+  if(this.reconciliationStopped||!s.api||s.busy||s.connecting)return;
+  try{
+   const result=await s.autoReconcile();
+   const messages={clean:'Binance xác nhận đã về 0 và sạch lệnh',protected:'Đã xác minh bảo vệ trên Binance',
+    pending:'Đang theo dõi lệnh OCC'};
+   if(result&&messages[result.status])s.log('AUTO_RECONCILE',reason+' · '+messages[result.status]);
+   if(result?.status==='clean'||result?.status==='protected'||result?.status==='pending'){
+    this.reconcileRetries.delete(s);s.needsProtectionAudit=false;
+   }
+  }catch(error){
+   if(s.halted||s.needsProtectionAudit){
+    s.needsProtectionAudit=true;
+    const delay=Math.min((this.reconcileRetries.get(s)?.delay||15000)*2,15*60*1000);
+    this.reconcileRetries.set(s,{delay,next:this.monotonicClock()+delay});
+   }
+   s.log('AUTO_RECONCILE_ERROR',reason+' · '+error.message);
+  }
+ }
+ reconcileAll(reason='Định kỳ 15 phút'){
+  if(this.reconcileSweep)return this.reconcileSweep;
+  const sweep=async()=>{
+   const sessions=[...this.sessions().values()].sort((a,b)=>Number(!!b.halted)-Number(!!a.halted));
+   for(const s of sessions){
+    if(this.reconciliationStopped)break;
+    const api=s.api;
+    if(!api)continue;
+    await this.serial(async()=>{
+     if(this.get(s.symbol)===s&&s.api===api)await this.reconcileSession(s,reason);
+    });
+   }
+  };
+  this.reconcileSweep=sweep().finally(()=>{this.reconcileSweep=null;});
+  return this.reconcileSweep;
  }
  runMaintenance(symbol,method){
   if(!['monitor','pollLimit'].includes(method))throw Error('Unsupported maintenance operation');
@@ -449,7 +494,17 @@ export class UnifiedPortfolio{
   if(this.maintenance.has(key))return this.maintenance.get(key);
   // Only one session operation is queued at a time. Account/history refresh
   // stays outside this lock; a 12-symbol sweep cannot sit ahead of a signal.
-  const task=this.serial(async()=>{const s=this.get(symbol);if(s?.api)return s[method]();});
+  const task=this.serial(async()=>{
+   const s=this.get(symbol);
+   if(!s?.api)return;
+   const wasHalted=s.halted;
+   try{return await s[method]();}
+   finally{
+    const retry=this.reconcileRetries.get(s);
+    if((!wasHalted&&s.halted)||(s.needsProtectionAudit&&(!retry||this.monotonicClock()>=retry.next)))
+     await this.reconcileSession(s,'Sau khi giám sát lệnh');
+   }
+  });
   this.maintenance.set(key,task);
   const clear=()=>{if(this.maintenance.get(key)===task)this.maintenance.delete(key);};
   task.then(clear,clear);
@@ -466,6 +521,11 @@ export class UnifiedPortfolio{
    for(const [symbol,s] of this.sessions()){
     if(!s.api)continue;
     if(s.activeProtection)await this.runMaintenance(symbol,'monitor').catch(e=>this.log(symbol,'MONITOR_ERROR',e.message));
+    else if(s.halted&&!s.pendingLimit){
+     const retry=this.reconcileRetries.get(s);
+     if(retry&&this.monotonicClock()>=retry.next)
+      await this.serial(()=>this.get(symbol)===s&&this.reconcileSession(s,'Kiểm tra lại trạng thái chưa xác minh'));
+    }
     if(symbol!=='BTCUSDT')await s.refreshAccountOverview().catch(e=>this.log(symbol,'ACCOUNT_ERROR',e.message));
    }
   }finally{this.monitoring=false;}
