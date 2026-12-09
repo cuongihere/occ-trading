@@ -2127,6 +2127,12 @@ const unifiedUI=(()=>{
  const pendingAuto=new Set();
  let btcStatus=null,altActionMessage='';
  const pendingReconcile=new Set(),reconcileMessages=new Map();
+ const pendingManual=new Set(),manualMessages=new Map();
+ const manualActions={TP1:'altManualTP1',TP2:'altManualTP2',TP3:'altManualTP3',ALL:'altManualClose'};
+ function setAltManualButtons(){
+  for(const [role,id] of Object.entries(manualActions))
+   el(id).disabled=pendingManual.has(selected)||!analysis?.manual?.allowed||!analysis.manual[role];
+ }
  const current=()=>model?.rows?.find(row=>row.symbol===selected)||null;
  const msg=text=>{altActionMessage=String(text||'');renderReconcile();};
  function renderReconcile(){
@@ -2152,7 +2158,7 @@ const unifiedUI=(()=>{
     feedback='Đã đối soát '+selected+' lúc '+vn(state.lastRecoveryCheck)+'.';
   }
   const status=el('reconcileStatus'),altStatus=el('altActionStatus');
-  const details=btc?'':[feedback,altActionMessage].filter(Boolean).join(' · ');
+  const details=btc?'':[manualMessages.get(selected),feedback,altActionMessage].filter(Boolean).join(' · ');
   if(status.textContent!==feedback)status.textContent=feedback;
   if(altStatus.textContent!==details)altStatus.textContent=details;
  }
@@ -2367,12 +2373,10 @@ const unifiedUI=(()=>{
    }
    if(!verified.length){const e=document.createElement('span');
     e.textContent=p?'Không xác minh được SL/TP đang hoạt động. Kiểm tra trực tiếp Binance.':'Không có SL/TP đang mở';levels.append(e);}
-   const actions={TP1:'altManualTP1',TP2:'altManualTP2',TP3:'altManualTP3',ALL:'altManualClose'};
-   for(const [role,id] of Object.entries(actions))
-    el(id).disabled=!pos.manual?.allowed||!pos.manual?.[role];
+   setAltManualButtons();
    msg((pos.warnings||[]).slice(0,2).join(' · '));
-  }catch(e){if(symbol!==selected||readId!==positionReadId)return;el('altPositionSection').dataset.positionState='unknown';el('altOrderLevels').replaceChildren();el('altCurrentStatus').textContent='Chưa xác minh được vị thế Binance';msg('Không xác minh được vị thế '+symbol+': '+e.message);
-   for(const id of ['altManualTP1','altManualTP2','altManualTP3','altManualClose'])el(id).disabled=true;}
+  }catch(e){if(symbol!==selected||readId!==positionReadId)return;analysis=null;el('altPositionSection').dataset.positionState='unknown';el('altOrderLevels').replaceChildren();el('altCurrentStatus').textContent='Chưa xác minh được vị thế Binance';msg('Không xác minh được vị thế '+symbol+': '+e.message);
+   setAltManualButtons();}
  }
  function fillCoinConfig(cfg){
   const map={coinMargin:'marginUSDT',coinLeverage:'leverage',coinSide:'side',
@@ -2441,19 +2445,42 @@ const unifiedUI=(()=>{
   catch(e){el('unifiedStatus').textContent=e.message;}
  };
  async function manual(role){
-  const symbol=selected,p=analysis?.position;
-  if(!p||!analysis?.manual?.allowed||!current()?.protectedPosition?.entry)return;
-  if(!confirm('CHỐT '+role+' '+symbol+' BẰNG MARKET reduceOnly TIỀN THẬT?'))return;
+  const symbol=selected,position=analysis?.position,controls=analysis?.manual;
+  if(pendingManual.has(symbol))return;
+  const label=role==='ALL'?'toàn bộ':role;
+  if(!position||!controls?.allowed||!controls[role]||!controls.entryOrderId||
+     !Number.isFinite(Number(controls.remainingBTC))||Number(controls.remainingBTC)<=0){
+   manualMessages.set(symbol,'Chưa xác minh được phần vị thế '+symbol+' để chốt '+label+'. Đang đọc lại Binance…');
+   renderReconcile();await readSelected();return;
+  }
+  const expectedEntryOrderId=controls.entryOrderId,expectedRemainingBTC=controls.remainingBTC;
+  if(!confirm('CHỐT '+role+' '+symbol+' BẰNG MARKET reduceOnly TIỀN THẬT?')){
+   manualMessages.set(symbol,'Đã hủy chốt '+label+' '+symbol+'.');renderReconcile();return;
+  }
   const confirmation=prompt('Nhập XAC NHAN '+role+' '+symbol+':');
-  if(confirmation!=='XAC NHAN '+role+' '+symbol)return;
+  if(confirmation!=='XAC NHAN '+role+' '+symbol){
+   manualMessages.set(symbol,'Chưa xác nhận chốt '+label+' '+symbol+'.');renderReconcile();return;
+  }
+  pendingManual.add(symbol);setAltManualButtons();
+  manualMessages.set(symbol,'Đang chốt '+label+' '+symbol+' bằng MARKET trên Binance…');renderReconcile();
   try{
-   await control('manual-exit',{symbol,role,confirmation,
-    expectedEntryOrderId:analysis.manual.entryOrderId,
-    expectedRemainingBTC:analysis.manual.remainingBTC});
-   await refresh();await readSelected();
-  }catch(e){msg(e.message);}
+   const {result}=await control('manual-exit',{symbol,role,confirmation,expectedEntryOrderId,expectedRemainingBTC});
+   if(!result?.ok||!Number.isFinite(result.closedBTC)||result.closedBTC<=0||
+      !Number.isFinite(result.remainingBTC)||result.remainingBTC<0)
+    throw Error('Chưa đọc được kết quả khớp lệnh Binance');
+   const unit=symbol.replace(/USDT$/,'');
+   manualMessages.set(symbol,'Đã xác minh chốt '+label+' '+symbol+' · '+fmt(Number(result.closedBTC),8)+' '+unit+
+    ' · Còn '+fmt(Number(result.remainingBTC),8)+' '+unit+'.');
+  }catch(e){
+   manualMessages.set(symbol,'Chưa xác minh chốt '+label+' '+symbol+' · '+e.message);
+  }finally{
+   renderReconcile();
+   if(selected===symbol){analysis=null;setAltManualButtons();}
+   try{await refresh();if(selected===symbol)await readSelected();}
+   finally{pendingManual.delete(symbol);setAltManualButtons();renderReconcile();}
+  }
  }
- for(const [role,id] of Object.entries({TP1:'altManualTP1',TP2:'altManualTP2',TP3:'altManualTP3',ALL:'altManualClose'}))
+ for(const [role,id] of Object.entries(manualActions))
   el(id).onclick=()=>manual(role);
  el('apiReconcile').onclick=reconcileSelected;
  el('altReconcile').onclick=reconcileSelected;

@@ -23,6 +23,10 @@ After restart, enable AUTO on the chosen symbol to manage its existing USDⓈ-M 
 
 For a FLAT symbol with no working orders, enabling AUTO verifies the signed exchange state, sets Isolated margin and the symbol's saved leverage if needed, then reads Binance back before arming. The selected-symbol card and settings show the actual Binance margin mode and leverage alongside the app configuration. A clean reconciliation confirms positions and orders; AUTO also needs valid exchange settings, sizing and live market data, then waits for a new OCC signal. Existing positions and orders follow the takeover flow without this settings change.
 
+## Manual position exits
+
+The selected symbol's **Chốt TP MARKET** and **Đóng toàn bộ** controls use the current position-analysis response, including verified checkpoints restored after restart. A TP that has already filled is unavailable. Each symbol allows one manual-exit request at a time and displays progress and the server result beside the controls. The server revalidates the entry identity and remaining quantity before a reduce-only MARKET close, then verifies the remaining position and cleans up owned exits when FLAT.
+
 ## Binance Square (optional)
 
 Binance Square provides a separate posting-only OpenAPI key. Create it in

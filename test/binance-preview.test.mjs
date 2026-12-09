@@ -714,3 +714,53 @@ test('Windows resumed protected OCC accepts explicit MARKET reversal even with L
  assert.match(svc,/if\(existing\)\{\s+\/\/ Complete quote\/lot\/collateral validation BEFORE reduceOnly closes LONG/);
  assert.doesNotThrow(()=>new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });
+
+test('Manual alt exits dispatch the permitted analysis token, block repeats, and retain results on the original symbol',async()=>{
+ const {el,rows,pick,requests,confirmations,operator,tick,positions,poll}=await dashboardHarness();
+ const snapshot=(entry,quantity)=>({status:'open',position:{side:'SHORT',quantityBTC:quantity,entryPrice:2,markPrice:1.9},
+  warnings:['Dữ liệu SL/TP đang đồng bộ'],levels:[],manual:{allowed:true,entryOrderId:entry,remainingBTC:quantity,
+   TP1:null,TP2:null,TP3:{quantityBTC:quantity},ALL:{quantityBTC:quantity}}});
+ rows[2].protectedPosition=null;positions.NEARUSDT=snapshot('near-entry',12);positions.XAUUSDT=snapshot('xau-entry',.1);
+ pick('NEARUSDT');await tick();
+ assert.equal(el('altManualTP3').disabled,false);assert.equal(el('altManualClose').disabled,false);
+ assert.equal(el('altManualTP1').disabled,true);assert.equal(el('altManualTP2').disabled,true);
+ operator.answer='XAC NHAN TP3 NEARUSDT';
+ const work=el('altManualTP3').click();
+ assert.equal(requests.length,1);assert.equal(confirmations.length,1);
+ assert.equal(requests[0].path,'/control/unified/manual-exit');
+ assert.deepEqual(requests[0].data,{symbol:'NEARUSDT',role:'TP3',confirmation:'XAC NHAN TP3 NEARUSDT',
+  expectedEntryOrderId:'near-entry',expectedRemainingBTC:12});
+ assert.match(el('altActionStatus').textContent,/Đang chốt TP3 NEARUSDT/);
+ assert.equal(el('altManualClose').disabled,true);
+ await el('altManualClose').onclick();assert.equal(requests.length,1);assert.equal(confirmations.length,1);
+ pick('XAUUSDT');await tick();assert.equal(el('altManualClose').disabled,false);
+ pick('NEARUSDT');await tick();assert.equal(el('altManualClose').disabled,true);
+ assert.match(el('altActionStatus').textContent,/Đang chốt TP3 NEARUSDT/);
+ pick('XAUUSDT');await tick();
+ positions.NEARUSDT={status:'flat',position:null,warnings:[],manual:{allowed:false}};
+ requests[0].resolve({ok:true,result:{ok:true,closedBTC:12,remainingBTC:0}});await work;
+ assert.doesNotMatch(el('altActionStatus').textContent,/Đã xác minh chốt TP3 NEARUSDT/);
+ pick('NEARUSDT');await tick();await poll();
+ assert.match(el('altActionStatus').textContent,/Đã xác minh chốt TP3 NEARUSDT.*Còn 0 NEAR/);
+ assert.equal(el('altManualClose').disabled,true);assert.equal(requests.length,1);
+});
+
+test('Manual alt cancellation and rejected requests remain visible through account refresh',async()=>{
+ const {el,rows,pick,requests,operator,tick,positions,poll}=await dashboardHarness();
+ rows[2].protectedPosition=null;
+ positions.NEARUSDT={status:'open',position:{side:'LONG',quantityBTC:7,entryPrice:2,markPrice:2.1},levels:[],
+  warnings:[],manual:{allowed:true,entryOrderId:'near-2',remainingBTC:7,ALL:{quantityBTC:7}}};
+ pick('NEARUSDT');await tick();
+ operator.confirm=false;await el('altManualClose').click();
+ assert.equal(requests.length,0);assert.match(el('altActionStatus').textContent,/Đã hủy chốt toàn bộ NEARUSDT/);
+ operator.confirm=true;operator.answer='XAC NHAN ALL XAUUSDT';await el('altManualClose').click();
+ assert.equal(requests.length,0);assert.match(el('altActionStatus').textContent,/Chưa xác nhận chốt toàn bộ NEARUSDT/);
+ operator.answer='XAC NHAN ALL NEARUSDT';const work=el('altManualClose').click();
+ requests[0].resolve({error:'Khối lượng đã thay đổi, đọc lại Binance'},false);await work;await poll();
+ assert.match(el('altActionStatus').textContent,/Chưa xác minh chốt toàn bộ NEARUSDT.*Khối lượng đã thay đổi/);
+ assert.equal(requests.length,1);
+ assert.equal(el('altManualClose').disabled,false);
+ positions.NEARUSDT.manual.entryOrderId=null;pick('XAUUSDT');await tick();pick('NEARUSDT');await tick();
+ await el('altManualClose').click();
+ assert.equal(requests.length,1);assert.match(el('altActionStatus').textContent,/Chưa xác minh được phần vị thế NEARUSDT/);
+});

@@ -49,6 +49,12 @@ Sau khi mở lại app, chọn **AUTO OFF** trên thẻ của mã cần quản l
 - Sau khi xác nhận vị thế đã đóng, app dọn các lệnh bảo vệ thuộc giao dịch. Công tắc **Đảo chiều OCC** của từng mã quyết định cách xử lý tín hiệu ngược. App chỉ xét lệnh vào mới khi nến M15 và dữ liệu thị trường đã đồng bộ.
 - Giữ thư mục `data/` khi cập nhật. Thư mục này lưu hồ sơ giao dịch và mốc dời SL. Khi mất hồ sơ, app có thể nhận vị thế hiện tại theo giá vốn và khối lượng còn lại. Những lần chốt lời trước thời điểm nhận quản lý có thể không xác định được.
 
+## Chốt lệnh bằng tay
+
+Trong **Lệnh đang chạy**, chọn **Chốt TP1/TP2/TP3 MARKET** để đóng phần TP đang còn chờ, hoặc **Đóng toàn bộ** để đóng hết phần vị thế còn lại. Các nút dùng trạng thái vị thế và SL/TP đang đọc từ Binance, kể cả vị thế được khôi phục sau khi mở lại app. TP đã khớp hoặc không còn lệnh chờ sẽ không có nút chốt khả dụng.
+
+Sau xác nhận, giao diện hiện tiến trình và kết quả ngay dưới các nút. Mỗi mã chỉ xử lý một yêu cầu chốt tay tại một thời điểm. Server kiểm tra lại đúng vị thế, mã lệnh và khối lượng trước khi gửi MARKET chỉ giảm vị thế; khi đóng hết, app xác minh FLAT rồi dọn SL/TP thuộc giao dịch. Nếu chưa xác nhận được kết quả, xem thông báo và đối soát trước khi thực hiện tiếp.
+
 ## Dời SL theo TP
 
 Trong **Settings** của mã cần dùng, bật **Dời SL theo TP** rồi lưu trước khi bật AUTO. Tùy chọn mặc định tắt. Khi TP1 khớp đủ, bot dời SL của phần vị thế còn lại về giá vào thực tế, làm tròn theo bước giá của mã. Khi TP2 cũng khớp đủ, bot dời SL về giá kích hoạt TP1 ban đầu. LONG và SHORT áp dụng cùng quy tắc theo chiều tương ứng.
