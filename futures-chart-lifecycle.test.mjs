@@ -81,7 +81,7 @@ test('One-screen chart exposes large readable selected-order inspector and trade
    'inspectorFocus','inspectorClear','chartHistory','historyGroups','execution'])
   assert.match(html,new RegExp('id="'+id+'"'));
  for(const keyword of ['REVERSE CLOSE','SL HIT','SAU SL','LỆNH TIẾP THEO',
-  'Order ID','BTC khớp','TÍN HIỆU OCC','Giá khớp','CHUỖI LỆNH BINANCE'])
+  'Order ID','Khối lượng khớp','TÍN HIỆU OCC','Giá khớp','CHUỖI LỆNH BINANCE'])
   assert.ok(html.includes(keyword),keyword);
  assert.match(html,/html\.embed\.realonly \.grid\{display:grid!important/);
  assert.match(html,/function renderInspector\(/);

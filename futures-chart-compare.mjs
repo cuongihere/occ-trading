@@ -7,7 +7,7 @@ import {OCCSignalEngine,M15} from './occ-signal-engine.mjs';
 import {buildVerifiedTradeSequences} from './futures-chart-lifecycle.mjs';
 
 const finite=x=>Number.isFinite(Number(x))?Number(x):null;
-const round=(x,n=5)=>Number(Number(x).toFixed(n));
+const round=(x,n)=>Number(Number(x).toFixed(n));
 const valid=x=>Number.isFinite(Number(x))&&Number(x)>0;
 const clean=c=>Array.isArray(c)&&c.length>=7?{
  time:Number(c[0]),open:Number(c[1]),high:Number(c[2]),
@@ -78,19 +78,19 @@ export function buildOCCChartComparison({h4,m15,fills=[],signalLinks=[],settings
  engine.warmup(h4,[first],first.closeTime+1);
  const samples=[engine.history.at(-1)],signals=[],series=[];
  let previous=samples[0].closeSeries-samples[0].openSeries;
- series.push({time:first.time,openMA:round(samples[0].openSeries),
-  closeMA:round(samples[0].closeSeries)});
+ series.push({time:first.time,openMA:samples[0].openSeries,
+  closeMA:samples[0].closeSeries});
  for(let i=1;i<candles.length;i++){
   const b=candles[i];
   engine.onCandle(b,{live:false,observedAt:now});
   const h=engine.history.at(-1),diff=h.closeSeries-h.openSeries;
-  series.push({time:h.time,openMA:round(h.openSeries),closeMA:round(h.closeSeries)});
+  series.push({time:h.time,openMA:h.openSeries,closeMA:h.closeSeries});
   const side=diff>0&&previous<=0?'LONG':diff<0&&previous>=0?'SHORT':null;
   if(side){
    const ht=Math.floor(b.time/(16*M15))*(16*M15);
    signals.push({time:b.time,confirmAt:b.closeTime+1,side,
-    signalClose:b.close,crossMA:round((h.openSeries+h.closeSeries)/2),
-    triggerBTC:round(b.close-8*diff),
+    signalClose:b.close,crossMA:(h.openSeries+h.closeSeries)/2,
+    triggerBTC:b.close-8*diff,
     h4Provisional:b.closeTime!==ht+16*M15-1,
     source:'OCC_ENGINE_CAUSAL_SMMA8'});
   }
@@ -145,8 +145,8 @@ export function buildOCCChartComparison({h4,m15,fills=[],signalLinks=[],settings
       (pct?related.signalClose*(1+(role==='SL'?-dir:dir)*target/100):
        related.signalClose+(role==='SL'?-dir:dir)*target):null;
    return {groupId,orderId:String(exitId),side,role,fillTime,qty:round(fillQty,8),
-    binancePrice:round(value),referencePrice:reference==null?null:round(reference),
-    deltaPrice:reference==null?null:round(value-reference),
+    binancePrice:value,referencePrice:reference??null,
+    deltaPrice:reference==null?null:value-reference,
     deltaPct:reference==null?null:round((value-reference)/reference*100,4),
     signalTime:related?.confirmAt||null,
     signalClose:related?.signalClose||null,triggerBTC:related?.triggerBTC||null,
@@ -165,10 +165,10 @@ export function buildOCCChartComparison({h4,m15,fills=[],signalLinks=[],settings
    .reduce((a,f)=>a+f.fee,0);
   const nonUSDT=[...g.entries,...g.exits].some(f=>f.asset!=='USDT');
   const result={groupId,entryOrderId:orderId,side,
-   entryTime,entryPrice:round(price),qtyBTC:round(qty,8),
+   entryTime,entryPrice:price,qtyBTC:round(qty,8),
    closedBTC:round(closedQty,8),remainingBTC:round(remaining,8),
    exitTime:g.exits.length?Math.max(...g.exits.map(f=>f.time)):null,
-   exitPrice:exitPrice===null?null:round(exitPrice),
+   exitPrice,
    roles:[...new Set(g.exits.map(f=>f.role))],
    exitOrderIds:[...new Set(g.exits.map(f=>f.orderId))],
    status,realizedUSDT:round(realized,6),feesUSDT:nonUSDT?null:round(usdtFees,6),

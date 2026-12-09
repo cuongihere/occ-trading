@@ -200,13 +200,27 @@ export class UnifiedPortfolio{
   const snapshot=quote.snapshot({healthy:feed?.healthy()??false,state:feed?.state??'disconnected'});
   return {...snapshot,maxAgeMs:quote.maxAgeMs,price:snapshot.lastPrice,at:snapshot.lastReceivedAt};
  }
+ chartTickSize(symbol){
+  const feed=this.feeds.get(symbol);
+  if(feed?.tickSize)return feed.tickSize;
+  const settings=this.marketCache?.symbols.find(row=>row.symbol===symbol);
+  const tick=settings?.filters?.find(filter=>filter.filterType==='PRICE_FILTER')?.tickSize;
+  return Number.isFinite(Number(tick))&&Number(tick)>0?String(tick):null;
+ }
+ chartLiveSnapshot(symbol){
+  const feed=this.feeds.get(symbol);
+  const serverTime=feed?.now?.()??this.clock();
+  const {state,live,lastPrice,lastExchangeAt}=this.marketSnapshot(symbol);
+  return {symbol,state,live,serverTime,lastPrice,lastExchangeAt,tickSize:this.chartTickSize(symbol),
+   candle:feed?.liveChartCandle?.(serverTime)??null,closedCandle:feed?.closedM15??null};
+ }
  secondCandleSnapshot(symbol,since=0){
   const feed=this.feeds.get(symbol);
   const exchangeNow=feed?.now?.();
   const serverTime=Math.floor((Number.isSafeInteger(exchangeNow)?exchangeNow:this.clock())/1000);
-  const {state,live}=this.marketSnapshot(symbol);
+  const {state,live,lastPrice,lastExchangeAt}=this.marketSnapshot(symbol);
   const history=feed?.secondCandles?.read(serverTime,since)??{earliestTime:null,candles:[]};
-  return {symbol,state,live,serverTime,...history};
+  return {symbol,state,live,serverTime,lastPrice,lastExchangeAt,tickSize:this.chartTickSize(symbol),...history};
  }
  marketStatus(symbol){
   const feed=this.feeds.get(symbol),engine=this.engines.get(symbol);

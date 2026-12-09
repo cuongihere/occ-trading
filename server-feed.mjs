@@ -8,11 +8,20 @@ const streamURL = symbol => {
     `${streamSymbol}@aggTrade/${streamSymbol}@markPrice@1s/${streamSymbol}@kline_15m`;
 };
 const M15 = 900000;
+function chartCandle(k) {
+  const time=Number(k.t),closeTime=Number(k.T);
+  const open=Number(k.o),high=Number(k.h),low=Number(k.l),close=Number(k.c);
+  if(!Number.isSafeInteger(time)||time<0||time%M15!==0||closeTime!==time+M15-1||
+     ![open,high,low,close].every(price=>Number.isFinite(price)&&price>0)||
+     high<Math.max(open,close)||low>Math.min(open,close))return null;
+  return {time,closeTime,open,high,low,close,closed:k.x===true};
+}
 export class BinanceFeed {
   constructor(callbacks = {}) {
     this.symbol = callbacks.symbol === undefined ? 'BTCUSDT' : callbacks.symbol;
     if (typeof this.symbol !== 'string' || !/^[A-Z0-9]{2,20}USDT$/.test(this.symbol)) throw new Error('Mã hợp đồng USD-M không hợp lệ.');
     this.contractType = null; this.secondCandles = new SecondCandles();
+    this.tickSize=null;this.partialM15=null;this.partialEventAt=0;this.closedM15=null;
     this.cb = callbacks; this.generation = 0; this.state = 'disconnected'; this.offset = 0;
     this.lastTradeId = -1; this.lastClosed = 0; this.manual = true;
     this.failures = 0; this.clock = callbacks.clock || (() => Date.now());
@@ -20,6 +29,10 @@ export class BinanceFeed {
   status(state, message) { this.state = state; this.cb.onStatus?.({symbol:this.symbol,state, message}); }
   now() { return Math.round(this.clock() + this.offset); }
   healthy() { return this.state === 'live' && this.now() - this.lastTradeTime <= 10000 && this.clock() - this.lastReceive <= 10000 && this.now() - this.lastMarketTime <= 10000; }
+  liveChartCandle(now) {
+    const bar=this.partialM15;
+    return this.healthy()&&bar&&bar.time<=now&&now<=bar.closeTime&&now-this.partialEventAt<=10000?bar:null;
+  }
   async request(path, signal) {
     let r;
     try { r = await fetch(REST + path, {signal, credentials:'omit', cache:'no-store'}); }
@@ -42,6 +55,7 @@ export class BinanceFeed {
   }
   async connect() {
     this.clear(); this.manual = false; this.reconnecting = false;
+    this.partialM15=null;this.partialEventAt=0;
     const gen = ++this.generation; this.status('connecting', 'Đang tải nến thật từ Binance USD-M Futures…');
     this.lastReceive = 0; this.lastTradeTime = 0; this.lastMarketTime = 0;
     this.controller = new AbortController(); this.bootTimeout = setTimeout(() => this.controller.abort(), 20000);
@@ -74,6 +88,7 @@ export class BinanceFeed {
       const notional = symbol.filters?.find(f=>f.filterType==='MIN_NOTIONAL');
       const priceFilter = symbol.filters?.find(f=>f.filterType==='PRICE_FILTER');
       if (!lot || !(Number(lot.stepSize)>0) || !priceFilter || !(Number(priceFilter.tickSize)>0)) throw new Error('Thiếu quy tắc khối lượng hoặc bước giá hợp đồng.');
+      this.tickSize=String(priceFilter.tickSize);
       const now = this.now(); const closed = m15.filter(b=>Number(b[6]) < now);
       for(let i=1;i<closed.length;i++) if(Number(closed[i][0])-Number(closed[i-1][0])!==M15) throw new Error('Lịch sử M15 có khoảng trống.');
       if (!closed.length || now - Number(closed.at(-1)[6]) > M15 + 10000) throw new Error('Lịch sử M15 chưa cập nhật.');
@@ -123,11 +138,24 @@ export class BinanceFeed {
       const openingTime=Number(k.t),open=Number(k.o);
       if(Number.isSafeInteger(openingTime)&&openingTime%14400000===0&&Number.isFinite(open)&&open>0)
         this.cb.onH4Open?.({time:openingTime,open},this.now());
-      if(k.x !== true) return;
+      if(k.x !== true) {
+        // Keep the current exchange kline for the chart only. A partial update
+        // never reaches the closed-candle callback or the signal engine.
+        if(k.x===false&&openingTime>this.lastClosed&&eventTime>=this.partialEventAt){
+          const bar=chartCandle(k),now=this.now();
+          if(bar&&bar.time<=now&&now<=bar.closeTime){
+            this.partialM15=bar;this.partialEventAt=eventTime;
+          }
+        }
+        return;
+      }
       const time=Number(k.t); if(time<=this.lastClosed) return;
       if(time!==this.lastClosed+M15) { this.reconnect('Phát hiện thiếu nến M15.'); return; }
       if(Number(k.T)>=this.now()) return;
       this.lastClosed=time;
+      const completed=chartCandle(k);
+      if(completed)this.closedM15=completed;
+      if(this.partialM15?.time===time)this.partialM15=null;
       this.cb.onCandle?.({symbol:this.symbol,time,open:Number(k.o),close:Number(k.c),closeTime:Number(k.T)},{symbol:this.symbol,live:live && this.healthy(),observedAt:this.now(),receivedAt,exchangeAt:eventTime});
     } else {
       this.cb.onMark?.({symbol:this.symbol,price:Number(d.p),time:eventTime,fundingRate:Number(d.r),nextFundingTime:Number(d.T),receivedAt,exchangeAt:eventTime});

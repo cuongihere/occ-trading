@@ -10,7 +10,11 @@ Server thu thập từ luồng giá công khai của các mã trong app, kể c�
 
 ## Theo dõi giá và nến 1 giây
 
-Trên biểu đồ của mã đang xem, chọn **Khung nến → 1 giây** để theo dõi hai phút gần nhất. OCC ghép giá mở, cao, thấp và đóng của mỗi giây từ các giao dịch Binance gửi qua WebSocket, theo thời gian khớp trên sàn. Biểu đồ cập nhật mỗi giây khi đang xem. Giây thiếu dữ liệu được để trống. Sau khi mở lại server, lịch sử giây bắt đầu tích lũy lại từ các giao dịch mới nhận.
+Trên biểu đồ của mã đang xem, chọn **Khung nến → 1 giây** để theo dõi hai phút gần nhất. OCC ghép giá mở, cao, thấp và đóng của mỗi giây từ các giao dịch Binance gửi qua WebSocket, theo thời gian khớp trên sàn. Giây thiếu giao dịch được để trống. Sau khi mở lại server, lịch sử giây bắt đầu tích lũy từ các giao dịch mới nhận.
+
+Ở **15 phút · OCC**, thân và râu của cây M15 đang chạy cũng cập nhật mỗi giây theo nến Binance. Vạch **Last** bám giá khớp mới nhất. Khi mất luồng giá, nhãn **Close** cho biết giá đóng gần nhất còn hiển thị. Tín hiệu OCC tiếp tục xác nhận lúc M15 đóng.
+
+Trục giá lấy số chữ số thập phân từ bước giá của từng hợp đồng. Rê chuột hoặc chạm vào vùng nến để đọc giá, giờ Việt Nam và OHLC. Muốn đánh dấu một mức riêng, chọn **Vạch giá** rồi nhấn vào biểu đồ. Vạch được nhớ theo mã trong trình duyệt, hiện trên cả hai khung. Chọn **Xóa vạch** để bỏ.
 
 Ô **Last** hiển thị giá khớp gần nhất của mã đã chọn. Ô **Mark** dùng luồng giá đánh dấu riêng của Binance. Cả hai cập nhật độc lập với việc đồng bộ tài khoản. Chọn **15 phút · OCC** để xem tín hiệu và các lệnh trên biểu đồ chiến lược. OCC vẫn xét tín hiệu khi nến M15 đóng.
 

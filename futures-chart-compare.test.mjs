@@ -32,6 +32,19 @@ test('Read-only M15/H4 OCC engine emits causal crosses with distinct BTC trigger
  assert.match(data.note,/Not actual TradingView Pine/);
 });
 
+test('Chart price overlays and verified entries keep sub-five-decimal prices for the frontend tick scale',()=>{
+ const {h4,m15,now}=fixture(),scale=1e-8;
+ const rescale=rows=>rows.map(row=>row.map((value,i)=>i>=1&&i<=4?String(Number(value)*scale):value));
+ const fill={filledAt:m15[9][6]+1,fillId:'1',orderId:'11',groupId:root,clientId:root,
+  role:'ENTRY',side:'BUY',qty:1,price:1.00123456e-6,fee:0,realized:0,asset:'USDT'};
+ const data=buildOCCChartComparison({h4:rescale(h4),m15:rescale(m15),fills:[fill],now,symbol:'NEARUSDT'});
+ assert.ok(data.series.every(row=>row.openMA>0&&row.closeMA>0&&row.closeMA<.00001));
+ assert.ok(data.signals.length>0&&data.signals.every(row=>row.triggerBTC>0&&row.crossMA>0));
+ assert.equal(data.comparisons[0].binancePrice,fill.price);
+ assert.equal(data.historyGroups[0].entryPrice,fill.price);
+ assert.equal(data.tradeSequences[0].entry.price,fill.price);
+});
+
 test('Binance filled ENTRY and real SL/TP are plotted from ledger, not simulated prices',t=>{
  const dir=mkdtempSync(join(tmpdir(),'occ-compare-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));

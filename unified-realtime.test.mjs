@@ -83,6 +83,28 @@ test('Peer market feeds start and warm while every AUTO remains OFF',async t=>{
  assert.equal(entries.length,0);
 });
 
+test('Lightweight live and second charts read Last and exact tick size from the selected symbol only',async t=>{
+ const {p,prime,getNow,advance}=await fixture(t,{symbols:['XAUUSDT','NEARUSDT']});
+ p.startFeeds();
+ const quotes=[['XAUUSDT','0.10000000',4001.1],['NEARUSDT','0.00001000',2.34987]];
+ for(const [symbol,tickSize,price] of quotes){
+  const feed=prime(symbol);feed.tickSize=tickSize;
+  feed.callbacks.onTrade({symbol,price,id:2,time:getNow(),receivedAt:getNow(),exchangeAt:getNow()});
+ }
+ p.publicGet=()=>{throw Error('Live charts may only use the local public feed');};
+ for(const [symbol,tickSize,price] of quotes){
+  const live=p.chartLiveSnapshot(symbol),seconds=p.secondCandleSnapshot(symbol);
+  for(const chart of [live,seconds]){
+   assert.equal(chart.symbol,symbol);assert.equal(chart.tickSize,tickSize);
+   assert.equal(chart.lastPrice,price);assert.equal(chart.lastExchangeAt,getNow());
+  }
+  assert.equal(live.serverTime,getNow());assert.equal(seconds.serverTime,Math.floor(getNow()/1000));
+ }
+ advance(5001);
+ assert.equal(p.chartLiveSnapshot('NEARUSDT').lastPrice,null);
+ assert.equal(p.secondCandleSnapshot('XAUUSDT').live,false);
+});
+
 test('Early comparison observes each public feed and a failed observer cannot affect AUTO',async t=>{
  const events=new Map(),released=[];
  const entryComparisons={forSymbol(symbol){

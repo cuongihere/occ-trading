@@ -116,6 +116,7 @@ test('XAU TradFi bootstrap scopes REST, routed streams and metadata; retired soc
     assert.equal(ready.length,1);
     assert.equal(ready[0].symbol,'XAUUSDT');
     assert.equal(ready[0].contractType,'TRADIFI_PERPETUAL');
+    assert.equal(feed.tickSize,'0.01');
     assert.ok(requests.includes('https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=4h&limit=500'));
     assert.ok(requests.includes('https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=15m&limit=1000'));
     assert.equal(requests.some(url=>url.includes('BTCUSDT')),false);
@@ -132,6 +133,37 @@ test('XAU TradFi bootstrap scopes REST, routed streams and metadata; retired soc
     assert.equal(trades.length,1);
     assert.equal(feed.secondCandles.read(BASE/1000,0).candles[0].high,3000);
   } finally {feed.disconnect();globalThis.fetch=oldFetch;globalThis.WebSocket=oldWS;}
+});
+
+test('Live M15 uses the official OHLC including earlier wicks without sending provisional signals',()=>{
+ const {feed,seen,trade,advance}=fixture('XAUUSDT');
+ feed.lastClosed=BASE-900000;
+ const update=(time,open,high,low,close,closed=false,exchangeAt=feed.now())=>feed.consume({
+  e:'kline',s:'XAUUSDT',E:exchangeAt,k:{s:'XAUUSDT',i:'15m',x:closed,t:time,T:time+899999,
+   o:String(open),h:String(high),l:String(low),c:String(close)}
+ });
+ update(BASE,100,110,97,104);
+ feed.consume(trade());
+ assert.deepEqual(feed.liveChartCandle(feed.now()),{time:BASE,closeTime:BASE+899999,
+  open:100,high:110,low:97,close:104,closed:false});
+ advance(500);
+ update(BASE,100,112,96,105);
+ update(BASE,100,101,98,100,false,BASE+1); // late revision
+ update(BASE,100,103,99,106); // inconsistent high/close
+ assert.equal(feed.liveChartCandle(feed.now()).high,112);
+ assert.equal(seen.candles.length,0);assert.equal(feed.closedM15,null);
+ advance(11000);
+ assert.equal(feed.liveChartCandle(feed.now()),null);
+ advance(888500); // rollover: newer partial may arrive before the previous final event
+ const next=BASE+900000;
+ update(next,102,105,98,103);
+ feed.consume(trade(2,feed.now()));
+ update(BASE,100,114,95,102,true);
+ assert.deepEqual(feed.closedM15,{time:BASE,closeTime:next-1,open:100,high:114,low:95,close:102,closed:true});
+ assert.equal(feed.liveChartCandle(feed.now()).time,next);
+ assert.equal(seen.candles.length,1);
+ feed.disconnect();
+ assert.equal(feed.liveChartCandle(feed.now()),null);
 });
 test('non-BTC bootstrap requires verified USDT quote and margin assets and a supported trading contract',async()=>{
   const oldFetch=globalThis.fetch,oldWS=globalThis.WebSocket;

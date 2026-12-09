@@ -232,6 +232,13 @@ html.embed.realonly.secondsMode #secondChart{height:0;min-height:0;flex:1 1 auto
 #secondPanel .secondMeta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin:2px 0 5px;font-size:11px;color:#a9bfd4}
 #secondOHLC{font-variant-numeric:tabular-nums;color:#d3e3f2}
 #secondChart{width:100%;height:clamp(240px,64vh,760px)}
+#placePriceGuide[aria-pressed="true"]{color:#ffe2a1;border-color:#cfaf69}
+#clearPriceGuide[hidden]{display:none!important}
+/* Pointer coordinates are resolved in canvas CSS pixels before applying DPR. */
+#execution,#reference,#secondChart{touch-action:pan-y}
+html.embed.realonly #execHover{display:block!important;flex-shrink:0;color:#bed0de}
+@media(max-width:620px){html.realonly:not(.embed) .grid{grid-template-columns:minmax(0,1fr)}
+ html.realonly:not(.embed) .tradeInspector{height:auto;max-height:340px}}
 </style>
 </head>
 <body>
@@ -246,6 +253,8 @@ html.embed.realonly.secondsMode #secondChart{height:0;min-height:0;flex:1 1 auto
 <p class="note"><strong>Phân biệt nguồn dữ liệu:</strong> chart bên trái dựng lại OCC theo <strong>engine SMMA8 của app</strong>, không giả vờ chạy trực tiếp Pine của TradingView. Chart bên phải chỉ đánh dấu <strong>fill đã xác minh từ Binance và ghi vào OCC SQLite</strong>; không lấy giá đặt lệnh làm giá khớp. Mọi ghép cặp tín hiệu ↔ fill chỉ là <strong>đối chiếu theo thời gian</strong>, chưa chứng minh lệnh xuất phát từ tín hiệu nào.</p>
 <div class="controls">
 <label>Khung nến <select id="chartInterval"><option value="15m" selected>15 phút · OCC</option><option value="1s">1 giây</option></select></label>
+<button id="placePriceGuide" type="button" aria-pressed="false" title="Chọn một mức giá trên biểu đồ">Vạch giá</button>
+<button id="clearPriceGuide" type="button" hidden>Xóa vạch</button>
 <span id="occControls">
 <label>Khoảng <select id="bars"><option value="1" selected>1 ngày</option><option value="3">3 ngày</option><option value="7">7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label>
 <label><input type="checkbox" id="showMA" checked> OCC</label>
@@ -256,6 +265,7 @@ html.embed.realonly.secondsMode #secondChart{height:0;min-height:0;flex:1 1 auto
 <button id="panPrev" type="button" title="Xem các nến trước">◀</button>
 <button id="panNext" type="button" title="Xem các nến sau">▶</button>
 <button id="reload">Đồng bộ</button>
+<span id="m15LiveStatus" class="tag">Chờ giá trực tiếp</span>
 <span id="lastSync" class="tag">Chưa đồng bộ</span>
 </span>
 </div>
@@ -299,22 +309,22 @@ html.embed.realonly.secondsMode #secondChart{height:0;min-height:0;flex:1 1 auto
   <button id="historyClear" type="button" title="Bỏ chọn nhóm lệnh">Bỏ chọn</button>
  </div>
  <div class="chartHistoryScroll"><table>
- <thead><tr><th>Vào (VN)</th><th>Chiều</th><th>BTC</th><th>Entry</th><th>Thoát</th><th>Net USDT*</th><th>Tín hiệu</th><th>Chart</th></tr></thead>
+ <thead><tr><th>Vào (VN)</th><th>Chiều</th><th>Khối lượng</th><th>Entry</th><th>Thoát</th><th>Net USDT*</th><th>Tín hiệu</th><th>Chart</th></tr></thead>
  <tbody id="historyGroups"><tr><td colspan="8">Đang đối soát Binance…</td></tr></tbody>
  </table></div>
 </section>
 <section class="panel comparePanel" style="margin-top:14px">
 <h2>3. Bảng sai lệch giá & thời gian</h2>
-<div class="subtitle">Giá tham chiếu: ENTRY = close nến OCC; SL/TP = các mức % tính từ close nến OCC. Không dùng giá MA làm giá BTC. Lệnh LIMIT có thể khớp muộn.</div>
+<div class="subtitle">Giá tham chiếu: ENTRY = close nến OCC; SL/TP = các mức % tính từ close nến OCC. Giá MA là giá trị chỉ báo. Lệnh LIMIT có thể khớp muộn.</div>
 <div class="tablewrap"><table>
-<thead><tr><th>Binance fill (VN)</th><th>Role</th><th>Chiều</th><th>BTC</th><th>OCC xác nhận (VN)</th><th>MA tại cross</th><th>BTC kích hoạt OCC</th><th>Close OCC / mức SL-TP</th><th>Binance khớp</th><th>Δ USDT</th><th>Δ %</th><th>Trễ sau tín hiệu</th><th>Order group</th><th>Chứng cứ liên kết</th></tr></thead>
+<thead><tr><th>Binance fill (VN)</th><th>Role</th><th>Chiều</th><th>Khối lượng</th><th>OCC xác nhận (VN)</th><th>MA tại cross</th><th>Ngưỡng kích hoạt OCC</th><th>Close OCC / mức SL-TP</th><th>Binance khớp</th><th>Δ USDT</th><th>Δ %</th><th>Trễ sau tín hiệu</th><th>Order group</th><th>Chứng cứ liên kết</th></tr></thead>
 <tbody id="rows"><tr><td colspan="14">Chưa có dữ liệu</td></tr></tbody>
 </table></div>
 </section>
 <details class="panel" style="margin-top:14px" id="tv">
 <summary>TradingView chart chính thức (tham khảo, không thể nhúng Pine Script tùy chỉnh)</summary>
 <p class="note">Widget TradingView do TradingView tự cung cấp, không chạy Pine R5.1 riêng của bro. Để xem đúng Pine gốc, dùng liên kết <strong>Mở Pine gốc trên TradingView</strong> ở phía trên và tải indicator/strategy trong tài khoản TradingView của bro.</p>
-<iframe id="tvFrame" title="TradingView BTCUSDT 15m" sandbox="allow-scripts allow-popups allow-forms" loading="lazy"></iframe>
+<iframe id="tvFrame" title="TradingView Futures M15" sandbox="allow-scripts allow-popups allow-forms" loading="lazy"></iframe>
 </details>
 <div class="foot">Tất cả API và dữ liệu lệnh trong trang so sánh đều là <strong>read-only</strong>. Không có nút mở, đóng hoặc hủy lệnh. Chỉ báo tham chiếu có thể khác Pine do cấu hình, feed, cơ chế khớp Strategy Tester hoặc quy tắc lookahead. Mọi số sai lệch hiển thị là số đo đối chiếu, không phải nguyên nhân chắc chắn.</div>
 </main>
@@ -332,11 +342,122 @@ if(chartSymbol!=='BTCUSDT'){
  if(tvLink)tvLink.href='https://www.tradingview.com/chart/?symbol=BINANCE%3A'+encodeURIComponent(chartSymbol)+'.P&interval=15';
 }
 const M15=900000,format=(x,n=1)=>x==null||!Number.isFinite(Number(x))?'—':Number(x).toLocaleString('en-US',{maximumFractionDigits:n});
+let chartTickSize=null,observedDecimals=0;
+const priceFormats=new Map();
+function decimalPlaces(value){
+ const [coefficient,exponent='0']=String(value).toLowerCase().split('e');
+ return Math.min(20,Math.max(0,(coefficient.split('.')[1]?.length||0)-Number(exponent)));
+}
+function setChartTickSize(raw){
+ const step=Number(raw);
+ if(Number.isFinite(step)&&step>0)chartTickSize=step;
+}
+function observeChartPrecision(tickSize,candles){
+ setChartTickSize(tickSize);
+ if(chartTickSize)return;
+ for(const b of candles||[]){
+  for(const price of [b.open,b.high,b.low,b.close]){
+   if(Number.isFinite(price)&&price>0)observedDecimals=Math.max(observedDecimals,decimalPlaces(price));
+  }
+ }
+}
+function fallbackDecimals(price){
+ // Flat candles might only reveal round values. Leave room for a readable
+ // scale around that price while keeping any finer observed OHLC detail.
+ const magnitude=price>0?Math.floor(Math.log10(price)):0;
+ return Math.min(20,Math.max(observedDecimals,4-magnitude,0));
+}
+function formatChartPrice(value){
+ if(value==null||!Number.isFinite(Number(value)))return '—';
+ const price=Number(value);
+ const max=chartTickSize?decimalPlaces(chartTickSize):fallbackDecimals(Math.abs(price));
+ const min=chartTickSize?max:0,key=min+':'+max;
+ if(!priceFormats.has(key))priceFormats.set(key,new Intl.NumberFormat('en-US',{
+  minimumFractionDigits:min,maximumFractionDigits:max,
+ }));
+ return priceFormats.get(key).format(Math.abs(price)<.5*10**-max?0:price);
+}
+function chartPriceScale(low,high,intervals){
+ const tick=chartTickSize||10**-fallbackDecimals(high);
+ const pad=Math.max(high*Number.EPSILON*8,high===low?tick*2:Math.max((high-low)*.075,tick*.5));
+ const lo=Math.max(0,low-pad),hi=high+pad;
+ const multiple=Math.max(1,(hi-lo)/(intervals*tick));
+ const order=10**Math.floor(Math.log10(multiple));
+ const nice=[1,2,5,10].find(n=>n*order>=multiple)||10;
+ const step=nice*order*tick;
+ const first=Math.ceil(lo/step-Number.EPSILON*Math.abs(lo/step)*4);
+ const ticks=[];
+ // A hard count limit also covers instruments near floating-point limits.
+ for(let i=0;i<=intervals+1;i++){
+  const price=Number(((first+i)*step).toPrecision(15));
+  if(price>hi)break;
+  if(price>=lo&&price!==ticks.at(-1))ticks.push(price);
+ }
+ return {lo,hi,ticks};
+}
+function priceAtY(pixel,lo,hi,top,bottom){
+ const price=hi-(pixel-top)/(bottom-top)*(hi-lo);
+ return chartTickSize?Math.round(price/chartTickSize)*chartTickSize:price;
+}
+function priceAxisRight(ctx,width,left,ticks,low,high){
+ const labels=[low,high,...ticks].map(formatChartPrice);
+ return Math.max(left+1,width-16-Math.ceil(Math.max(...labels.map(s=>ctx.measureText(s).width))));
+}
 const vn=t=>new Date(t).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour12:false});
 let state=null,selectedGroupId=null,selectedEventId=null,focusAt=null,loadingDays=0,markerHits=[];
 let lastInspectorKey=null,secondsMode=false;
+const recentM15Closes=new Map();
+let openM15=null,m15Quote=null,secondQuote=null;
+function latestChartCandleTime(){
+ const times=[state?.candles.at(-1)?.time,openM15?.time,...recentM15Closes.keys()].filter(Number.isFinite);
+ return times.length?Math.max(...times):null;
+}
+function currentChartQuote(){
+ return secondsMode?secondQuote:m15Quote;
+}
+const guideKey='occ.chart.priceGuide.'+chartSymbol;
+let guidePrice=null,placingGuide=false;
+function restoreChartGuide(){
+ try{
+  const price=Number(localStorage.getItem(guideKey));
+  guidePrice=Number.isFinite(price)&&price>0?price:null;
+ }catch{}
+}
+function showGuideTools(){
+ $('placePriceGuide').setAttribute('aria-pressed',String(placingGuide));
+ $('placePriceGuide').textContent=placingGuide?'Chọn giá trên biểu đồ':'Vạch giá';
+ $('clearPriceGuide').hidden=guidePrice===null;
+}
+function drawPinnedChartPrice(ctx,{left,right,top,bottom,y}){
+ if(guidePrice===null)return;
+ const yy=y(guidePrice);
+ if(!Number.isFinite(yy)||yy<top||yy>bottom)return;
+ ctx.save();ctx.setLineDash([8,4]);
+ line(ctx,[[left,yy],[right,yy]],'#e6bd70',1);
+ ctx.setLineDash([]);ctx.font='11px system-ui';ctx.textBaseline='middle';
+ const label='Vạch '+formatChartPrice(guidePrice),labelWidth=ctx.measureText(label).width+8;
+ const boxY=Math.max(top,Math.min(yy-16,bottom-16));
+ ctx.fillStyle='#332a1c';ctx.fillRect(left,boxY,labelWidth,16);
+ ctx.fillStyle='#ffdb93';ctx.fillText(label,left+4,boxY+8);ctx.restore();
+}
+function placeChartPriceGuide(price){
+ if(!placingGuide||!Number.isFinite(price)||price<=0)return false;
+ guidePrice=price;placingGuide=false;
+ try{localStorage.setItem(guideKey,String(price));}catch{}
+ showGuideTools();drawAll();return true;
+}
+function quoteFromChartFrame(data,exchangeNow){
+ const price=data.lastPrice,time=data.lastExchangeAt;
+ if(!data.live||!Number.isFinite(price)||price<=0||!Number.isSafeInteger(time)||
+    time>exchangeNow+1000||exchangeNow-time>10000)return null;
+ return {price,time};
+}
 function windowBars(){
- const count=Number($('bars').value)*96,all=state?.candles||[];
+ const count=Number($('bars').value)*96,history=state?.candles||[];
+ const cutoff=history.at(-1)?.time??-Infinity;
+ const tail=[...recentM15Closes.values()].filter(b=>b.time>cutoff);
+ if(openM15&&openM15.time>cutoff&&!recentM15Closes.has(openM15.time))tail.push(openM15);
+ const all=tail.length?[...history,...tail.sort((a,b)=>a.time-b.time)]:history;
  if(!all.length)return [];
  if(!focusAt)return all.slice(-count);
  const target=Math.floor(focusAt/M15)*M15;
@@ -355,15 +476,122 @@ function line(ctx,pts,color,width=1.5){
  for(const pt of pts){if(pt==null){started=false;continue;}if(!started){ctx.moveTo(pt[0],pt[1]);started=true;}else ctx.lineTo(pt[0],pt[1]);}
  ctx.stroke();
 }
+const chartPointers=new WeakMap();
+const timeAxisClock=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const timeAxisDate=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'2-digit',month:'2-digit'});
+function canvasCoordinates(canvas,event){
+ const rect=canvas.getBoundingClientRect();
+ const xScale=rect.width>0?(canvas.offsetWidth||canvas.clientWidth)/rect.width:1;
+ const yScale=rect.height>0?(canvas.offsetHeight||canvas.clientHeight)/rect.height:1;
+ return {x:(event.clientX-rect.left)*xScale-(canvas.clientLeft||0),
+  y:(event.clientY-rect.top)*yScale-(canvas.clientTop||0)};
+}
+function clearPointer(canvas){
+ const old=chartPointers.get(canvas);
+ chartPointers.delete(canvas);
+ canvas.onpointermove=canvas.onpointerdown=canvas.onpointerleave=canvas.onpointercancel=canvas.onclick=null;
+ if(canvas.style)canvas.style.cursor='crosshair';
+ if(old?.point)old.clear?.();
+}
+function chartBadge(ctx,label,x,y,width,background,foreground){
+ if(width<=0)return;
+ ctx.fillStyle=background;ctx.fillRect(x,y-8,width,16);
+ ctx.fillStyle=foreground;ctx.fillText(label,x+4,y+0.5,Math.max(1,width-8));
+}
+function drawQuoteGuide(ctx,bounds,price,yy,open,live){
+ const {left,right,top,bottom,width}=bounds;
+ if(!Number.isFinite(price)||!Number.isFinite(yy)||yy<top||yy>bottom)return;
+ const col=live?(price>=open?colors.up:colors.down):'#788a9e';
+ ctx.save();ctx.font='11px system-ui';ctx.textBaseline='middle';
+ ctx.setLineDash([4,3]);line(ctx,[[left,yy],[right,yy]],col,1);ctx.setLineDash([]);
+ const tag=live?'Last':'Close';
+ ctx.fillStyle=col;ctx.fillText(tag,Math.max(left+2,right-ctx.measureText(tag).width-5),yy-8);
+ chartBadge(ctx,formatChartPrice(price),right+1,Math.max(9,Math.min(bounds.height-9,yy)),width-right-1,col,'#07121f');
+ ctx.restore();
+}
+// Keep the painted candles, fills and levels in a separate bitmap while a pointer
+// is active. Moving the crosshair then only restores one image and draws two lines.
+function installCrosshair(canvas,ctx,bounds,snap,describe,clear,click){
+ const {left,right,top,bottom,width,height,lo,hi}=bounds;
+ const interaction=chartPointers.get(canvas)||{};
+ chartPointers.set(canvas,interaction);interaction.clear=clear;
+ let captured=false;
+ function rememberBase(){
+  const cache=interaction.cache||document.createElement('canvas');
+  interaction.cache=cache;
+  if(cache.width!==canvas.width)cache.width=canvas.width;
+  if(cache.height!==canvas.height)cache.height=canvas.height;
+  cache.getContext('2d').drawImage(canvas,0,0);
+  captured=true;
+ }
+ function restoreBase(){
+  if(captured)ctx.drawImage(interaction.cache,0,0,width,height);
+ }
+ function forget(){
+  const active=interaction.point;interaction.point=null;
+  if(active){restoreBase();clear();}
+  if(canvas.style)canvas.style.cursor='crosshair';
+ }
+ function paint(point){
+  const pos=canvasCoordinates(canvas,point);
+  if(pos.x<left||pos.x>right||pos.y<top||pos.y>bottom){forget();return;}
+  if(captured)restoreBase();else rememberBase();
+  const at=snap(pos.x);
+  ctx.save();ctx.font='11px system-ui';ctx.textBaseline='middle';
+  ctx.setLineDash([4,4]);line(ctx,[[at.x,top],[at.x,bottom]],'#aebdcd',1);
+  line(ctx,[[left,pos.y],[right,pos.y]],'#aebdcd',1);ctx.setLineDash([]);
+  chartBadge(ctx,formatChartPrice(priceAtY(pos.y,lo,hi,top,bottom)),right+1,pos.y,width-right-1,'#44576b','#fff');
+  const labelWidth=Math.min(width,ctx.measureText(at.label).width+8);
+  const labelLeft=Math.max(0,Math.min(at.x-labelWidth/2,width-labelWidth));
+  chartBadge(ctx,at.label,labelLeft,Math.min(height-9,bottom+10),labelWidth,'#44576b','#fff');
+  ctx.restore();describe(at,pos);
+ }
+ function move(event){
+  interaction.point={clientX:event.clientX,clientY:event.clientY};
+  paint(interaction.point);
+ }
+ canvas.onpointermove=move;canvas.onpointerdown=move;
+ canvas.onpointerleave=event=>{if(event.pointerType!=='touch')forget();};
+ canvas.onpointercancel=forget;
+ canvas.onclick=event=>{
+  const pos=canvasCoordinates(canvas,event);
+  if(pos.x<left||pos.x>right||pos.y<top||pos.y>bottom)return;
+  if(placeChartPriceGuide(priceAtY(pos.y,lo,hi,top,bottom)))return;
+  click?.(pos);
+ };
+ if(interaction.point)paint(interaction.point);
+}
+function drawM15TimeAxis(ctx,bars,first,last,x,left,right,height){
+ const count=Math.min(bars.length,Math.max(1,Math.floor((right-left)/82)));
+ const span=last-first;
+ const steps=[M15,2*M15,4*M15,8*M15,16*M15,32*M15,48*M15,96*M15,192*M15,384*M15,672*M15];
+ const interval=steps.find(step=>step>=span/Math.max(1,count-1))||7*86400000;
+ const zoneOffset=7*3600000;
+ const start=Math.ceil((first+zoneOffset)/interval)*interval-zoneOffset;
+ ctx.font='10px system-ui';ctx.fillStyle=colors.text;
+ function label(time){
+  const midnight=(time+zoneOffset)%86400000===0;
+  const text=midnight||interval>=86400000?timeAxisDate.format(time):timeAxisClock.format(time);
+  const w=ctx.measureText(text).width;ctx.fillText(text,Math.max(left,Math.min(x(time)-w/2,right-w)),height-13);
+ }
+ if(first===last||start>last)label(first);
+ else for(let time=start;time<=last;time+=interval)label(time);
+}
 function draw(canvas,kind){
  if(!state)return;
  const bars=windowBars();
- const W=Math.max(420,canvas.clientWidth||760),H=canvas.clientHeight||455,dpr=window.devicePixelRatio||1;
+ const W=canvas.clientWidth,H=canvas.clientHeight,dpr=window.devicePixelRatio||1;
+ if(!W||!H)return;
  canvas.width=Math.ceil(W*dpr);canvas.height=Math.ceil(H*dpr);
- const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);
+ const ctx=canvas.getContext('2d');ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
  ctx.clearRect(0,0,W,H);ctx.fillStyle='#07121f';ctx.fillRect(0,0,W,H);
- if(!bars.length)return;
- const left=12,right=W-74,top=24,bottom=H-36,usable=right-left;
+ if(!bars.length){
+  clearPointer(canvas);ctx.font='11px system-ui';ctx.fillStyle=colors.text;
+  ctx.fillText('Chưa có dữ liệu nến M15',8,H/2);
+  $(kind==='real'?'execHover':'refHover').textContent='';
+  return;
+ }
+ const left=12,top=24,bottom=H-36;
  const first=bars[0].time,last=bars[bars.length-1].time;
  const visible=state.series.filter(x=>x.time>=first&&x.time<=last);
  const prices=bars.flatMap(x=>[x.high,x.low]);
@@ -378,15 +606,19 @@ function draw(canvas,kind){
   if(live.entryPrice>0)prices.push(live.entryPrice);
   for(const level of live.levels||[])if(level.price>0)prices.push(level.price);
  }
- const pad=(Math.max(...prices)-Math.min(...prices))*.075||100;
- const hi=Math.max(...prices)+pad,lo=Math.min(...prices)-pad;
- const y=p=>bottom-(p-lo)/(hi-lo)*(bottom-top);
- const x=t=>left+(t-first)/(Math.max(M15,last-first))*usable;
+ const liveQuote=currentChartQuote();
+ if(last===latestChartCandleTime()&&liveQuote&&liveQuote.time>=first&&liveQuote.time<last+M15)prices.push(liveQuote.price);
+ const finitePrices=prices.filter(p=>Number.isFinite(p)&&p>0);
+ const {hi,lo,ticks:priceTicks}=chartPriceScale(Math.min(...finitePrices),Math.max(...finitePrices),
+  Math.max(2,Math.min(7,Math.floor((bottom-top)/42))));
  ctx.font='11px system-ui';ctx.textBaseline='middle';
- for(let i=0;i<=6;i++){
-  const price=lo+(hi-lo)*i/6,yy=y(price);
+ const right=priceAxisRight(ctx,W,left,priceTicks,lo,hi),usable=right-left;
+ const y=p=>bottom-(p-lo)/(hi-lo)*(bottom-top);
+ const x=t=>last===first?(left+right)/2:left+(t-first)/(last-first)*usable;
+ for(const price of priceTicks){
+  const yy=y(price);
   line(ctx,[[left,yy],[right,yy]],colors.grid,1);
-  ctx.fillStyle=colors.text;ctx.fillText(format(price,0),right+7,yy);
+  ctx.fillStyle=colors.text;ctx.fillText(formatChartPrice(price),right+7,yy);
  }
  for(let i=0;i<bars.length;i++){
   const b=bars[i],xx=x(b.time),w=Math.max(1,Math.min(10,usable/bars.length*.72));
@@ -421,7 +653,9 @@ function draw(canvas,kind){
     if(yy<top||yy>bottom)continue;
     const col=role==='SL'?'#ff6571':role==='ENTRY'?'#5bbafe':'#9dde68';
     ctx.globalAlpha=.67;line(ctx,[[x(sig.time),yy],[right,yy]],col,1.2);ctx.globalAlpha=1;
-    ctx.fillStyle=col;ctx.font='bold 10px system-ui';ctx.fillText(role+' '+format(px,1),right-110,yy-7);
+    ctx.fillStyle=col;ctx.font='bold 10px system-ui';
+    const label=role+' '+formatChartPrice(px);
+    ctx.fillText(label,Math.max(left,right-ctx.measureText(label).width-4),yy-7);
    }
   }
  }else{
@@ -465,7 +699,7 @@ function draw(canvas,kind){
     const col=sl?'#fc6975':entry?'#5fbbff':'#b0eb77';
     ctx.globalAlpha=.85;line(ctx,[[left,yy],[right,yy]],col,1.3);ctx.globalAlpha=1;
     ctx.fillStyle=col;ctx.font='bold 10px system-ui';
-    const label=level.role+' '+format(level.price,8);
+    const label=level.role+' '+formatChartPrice(level.price);
     // ENTRY and the first stepped STOP may share the same trigger price.
     ctx.fillText(label,entry?left+4:Math.max(left,right-ctx.measureText(label).width-4),yy-8);
    }
@@ -588,12 +822,14 @@ function draw(canvas,kind){
    }
   }
  }
- const ticks=6;
- for(let i=0;i<=ticks;i++){
-  const b=bars[Math.floor((bars.length-1)*i/ticks)];
-  if(!b)continue;
-  ctx.font='10px system-ui';ctx.fillStyle=colors.text;
-  ctx.fillText(new Date(b.time).toLocaleDateString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',month:'2-digit',day:'2-digit'}),x(b.time)-15,H-17);
+ drawM15TimeAxis(ctx,bars,first,last,x,left,right,H);
+ const bounds={left,right,top,bottom,width:W,height:H,lo,hi,y};
+ drawPinnedChartPrice(ctx,bounds);
+ const latest=bars.at(-1);
+ if(last===latestChartCandleTime()){
+  const valid=liveQuote&&liveQuote.time>=first&&liveQuote.time<last+M15;
+  const guide=valid?liveQuote.price:latest.close;
+  drawQuoteGuide(ctx,bounds,guide,y(guide),latest.open,Boolean(valid));
  }
  const hitFor=(mx,my)=>{
   const matches=markerHits.filter(p=>{
@@ -606,36 +842,37 @@ function draw(canvas,kind){
    return av-bv||Math.hypot(a.x-mx,a.y-my)-Math.hypot(b.x-mx,b.y-my);
   })[0]||null;
  };
- canvas.onmousemove=e=>{
-  const rect=canvas.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
-  const at=Math.min(bars.length-1,Math.max(0,Math.round((mx-left)/usable*(bars.length-1))));
-  const b=bars[at],dst=kind==='real'?'execHover':'refHover';
-  const atBar=kind==='real'?fills.filter(f=>Math.floor(f.time/M15)*M15===b.time):[];
-  const cross=kind==='real'?crosses.find(z=>z.time===b.time):null;
-  $(dst).textContent=vn(b.time)+' · O '+format(b.open)+' H '+format(b.high)+' L '+format(b.low)+' C '+format(b.close)+
-   (cross?' · OCC '+cross.side+' · MA '+format(cross.crossMA,1)+
-    ' · BTC kích hoạt '+format(cross.triggerBTC,1):'')+
-   (atBar.length?' · '+atBar.map(f=>f.role+' '+format(f.price,1)+
-    ' / '+f.qty+' BTC #'+f.orderId).join(' | '):'');
-  if(kind==='real'){
-   const hit=hitFor(mx,my);
-   canvas.style.cursor=hit?'pointer':'crosshair';
-   if(hit)renderInspector(hit.groupId,hit.eventId,true);
-   else renderInspector();
-  }
+ const dst=$(kind==='real'?'execHover':'refHover');
+ const byTime=new Map(bars.map(bar=>[bar.time,bar]));
+ const pointFor=mx=>{
+  const time=first+Math.round((mx-left)/usable*(last-first)/M15)*M15;
+  return {time,x:x(time),label:timeAxisDate.format(time)+' '+timeAxisClock.format(time)};
  };
- if(kind==='real'){
-  canvas.onmouseleave=()=>{canvas.style.cursor='crosshair';lastInspectorKey=null;renderInspector();};
-  canvas.onclick=e=>{
-   const rect=canvas.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
-   const hit=hitFor(mx,my);
-   if(hit){
-    selectedGroupId=hit.groupId;selectedEventId=hit.eventId;
-    focusAt=hit.event.time;
-    renderHistory();lastInspectorKey=null;renderInspector();drawAll();
-   }
-  };
+ function describe(at,pos){
+  const b=byTime.get(at.time);
+  const atBar=kind==='real'?fills.filter(f=>Math.floor(f.time/M15)*M15===at.time):[];
+  const cross=kind==='real'?crosses.find(z=>z.time===at.time):null;
+  dst.textContent=b?vn(b.time)+' · O '+formatChartPrice(b.open)+'  H '+formatChartPrice(b.high)+'  L '+formatChartPrice(b.low)+'  C '+formatChartPrice(b.close)+
+   (cross?' · OCC '+cross.side+' · MA '+formatChartPrice(cross.crossMA)+' · Ngưỡng '+formatChartPrice(cross.triggerBTC):'')+
+   (atBar.length?' · '+atBar.map(f=>f.role+' '+formatChartPrice(f.price)+' / '+f.qty+' '+chartSymbol.slice(0,-4)+' #'+f.orderId).join(' | '):'')
+   :vn(at.time)+' · Thiếu dữ liệu nến M15';
+  if(kind==='real'){
+   const hit=hitFor(pos.x,pos.y);canvas.style.cursor=hit?'pointer':'crosshair';
+   if(hit)renderInspector(hit.groupId,hit.eventId,true);else renderInspector();
+  }
  }
+ function leave(){
+  const b=bars.at(-1);
+  dst.textContent=vn(b.time)+' · O '+formatChartPrice(b.open)+'  H '+formatChartPrice(b.high)+'  L '+formatChartPrice(b.low)+'  C '+formatChartPrice(b.close);
+  if(kind==='real')renderInspector();
+ }
+ function selectMarker(pos){
+  const hit=hitFor(pos.x,pos.y);
+  if(hit){selectedGroupId=hit.groupId;selectedEventId=hit.eventId;focusAt=hit.event.time;
+   renderHistory();lastInspectorKey=null;renderInspector();drawAll();}
+ }
+ if(!chartPointers.get(canvas)?.point)leave();
+ installCrosshair(canvas,ctx,bounds,pointFor,describe,leave,kind==='real'?selectMarker:null);
 }
 
 function inspectorField(label,value){
@@ -679,11 +916,11 @@ function renderInspector(groupId=selectedGroupId,eventId=selectedEventId,hover=f
  out.append(title,sub);
  const fields=document.createElement('div');fields.className='inspectGrid';
  fields.append(
-  inspectorField('Giá khớp',ev?format(ev.price,2):null),
-  inspectorField('BTC khớp',ev?format(ev.qtyBTC,6):null),
+  inspectorField('Giá khớp',ev?formatChartPrice(ev.price):null),
+  inspectorField('Khối lượng khớp ('+chartSymbol.slice(0,-4)+')',ev?format(ev.qtyBTC,6):null),
   inspectorField('Thời gian Binance',ev?vn(ev.time):null),
   inspectorField('Order ID',ev?.orderId),
-  inspectorField('Entry nhóm',format(seq.entry.price,2)),
+  inspectorField('Entry nhóm',formatChartPrice(seq.entry.price)),
   inspectorField('SL / TP đã khớp',seq.exits.map(x=>x.role).join(' / ')||'Chưa khớp'),
   inspectorField('Net đã ghi (chưa funding)',seq.netExFundingUSDT==null?
    'Thiếu phí USDT':format(seq.netExFundingUSDT,3)+' USDT'),
@@ -693,9 +930,9 @@ function renderInspector(groupId=selectedGroupId,eventId=selectedEventId,hover=f
  const isVerified=seq.signalStatus==='VERIFIED_ORDER_SIGNAL';
  const signalText=isVerified?
   'OCC xác nhận: '+vn(seq.signalAt)+
-  ' · Close '+format(seq.signalClose,1)+
-  ' · MA cross '+format(seq.crossMA,1)+
-  ' · BTC kích hoạt '+format(seq.triggerBTC,1):
+  ' · Close '+formatChartPrice(seq.signalClose)+
+  ' · MA cross '+formatChartPrice(seq.crossMA)+
+  ' · Ngưỡng kích hoạt '+formatChartPrice(seq.triggerBTC):
   'Lịch sử cũ chưa lưu liên kết chính xác tín hiệu ↔ Order ID. Không suy ra bot đảo lệnh chỉ từ vị trí các nến.';
  const sig=inspectorSection('TÍN HIỆU OCC',signalText);
  if(!isVerified)sig.classList.add('inspectUnverified');
@@ -708,7 +945,7 @@ function renderInspector(groupId=selectedGroupId,eventId=selectedEventId,hover=f
    val=document.createElement('b');
   row.className='inspectStep'+(event.id===ev?.id?' active':'');
   name.textContent=event.label+' · '+vn(event.time);
-  val.textContent=format(event.price,1);
+  val.textContent=formatChartPrice(event.price);
   row.append(name,val);
   row.onclick=()=>{selectedGroupId=seq.groupId;selectedEventId=event.id;
    renderHistory();lastInspectorKey=null;renderInspector();drawAll();};
@@ -736,9 +973,9 @@ function renderRows(){
  }
  for(const r of state.comparisons){
   const vals=[vn(r.fillTime),r.role,r.side,format(r.qty,6),
-   r.signalTime?vn(r.signalTime):'—',format(r.crossMA,1),
-   format(r.triggerBTC,1),format(r.referencePrice,1),format(r.binancePrice,1),
-   format(r.deltaPrice,1),format(r.deltaPct,3),
+   r.signalTime?vn(r.signalTime):'—',formatChartPrice(r.crossMA),
+   formatChartPrice(r.triggerBTC),formatChartPrice(r.referencePrice),formatChartPrice(r.binancePrice),
+   formatChartPrice(r.deltaPrice),format(r.deltaPct,3),
    r.delaySeconds==null?'—':format(r.delaySeconds,0)+' s',r.groupId,
    r.attribution==='NO_MATCHING_SIGNAL'?'Chưa thấy OCC cùng chiều':
     'Gần nhất theo giờ; KHÔNG chứng minh ghép lệnh'];
@@ -775,8 +1012,8 @@ function renderHistory(){
   if(group.groupId===selectedGroupId)tr.classList.add('selected');
   const fields=[
    vn(group.entryTime),group.side,format(group.qtyBTC,5),
-   format(group.entryPrice,1),
-   group.exitPrice==null?'—':format(group.exitPrice,1)+' '+group.roles.join('/'),
+   formatChartPrice(group.entryPrice),
+   group.exitPrice==null?'—':formatChartPrice(group.exitPrice)+' '+group.roles.join('/'),
    group.netExFundingUSDT==null?'—':format(group.netExFundingUSDT,3),
    exactLinkedSignal(group)?'✓ Order ID':'⚠ Chưa xác minh'
   ];
@@ -815,7 +1052,7 @@ async function focusGroup(groupId){
  $('historyToggle').setAttribute('aria-expanded','true');
  renderHistory();drawAll();lastInspectorKey=null;renderInspector();
  $('execHover').textContent='Đã chọn '+group.groupId+' · '+group.side+
-  ' · Entry '+format(group.entryPrice,1)+' · '+
+  ' · Entry '+formatChartPrice(group.entryPrice)+' · '+
   (exactLinkedSignal(group)?'có liên kết tín hiệu OCC':'chưa chứng minh tín hiệu OCC');
 }
 async function refresh(days=null){
@@ -829,6 +1066,11 @@ async function refresh(days=null){
    {cache:'no-store'});
   const data=await response.json();
   if(!response.ok)throw Error(data.error||'HTTP '+response.status);
+  if(data.symbol!==chartSymbol||!Array.isArray(data.candles))throw Error('Dữ liệu sai mã hoặc thiếu nến');
+  const historyEnd=data.candles.at(-1)?.time??-Infinity;
+  for(const time of recentM15Closes.keys())if(time<=historyEnd)recentM15Closes.delete(time);
+  if(openM15?.time<=historyEnd)openM15=null;
+  observeChartPrecision(data.tickSize,data.candles);
   state=data;loadingDays=requestDays;lastInspectorKey=null;
   $('status').classList.remove('error');drawAll();renderRows();renderHistory();renderInspector();
   $('lastSync').textContent='Đồng bộ '+vn(data.asOf);
@@ -894,32 +1136,35 @@ let secondBars=[],secondEnd=0,secondHover=null,secondTimer=null,secondRead=null;
 let secondInView=true,chartPageActive=true;
 function showSecondOHLC(candle){
  $('secondOHLC').textContent=candle?
-  secondTime.format(candle.time*1000)+' · O '+format(candle.open,8)+'  H '+format(candle.high,8)+
-  '  L '+format(candle.low,8)+'  C '+format(candle.close,8):'';
+  secondTime.format(candle.time*1000)+' · O '+formatChartPrice(candle.open)+'  H '+formatChartPrice(candle.high)+
+  '  L '+formatChartPrice(candle.low)+'  C '+formatChartPrice(candle.close):'';
 }
 function drawSecondChart(){
  const canvas=$('secondChart'),width=canvas.clientWidth,height=canvas.clientHeight;
  if(!width||!height)return;
  const scale=window.devicePixelRatio||1;
  canvas.width=Math.round(width*scale);canvas.height=Math.round(height*scale);
- const ctx=canvas.getContext('2d');ctx.setTransform(scale,0,0,scale,0,0);
+ const ctx=canvas.getContext('2d');ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
  ctx.fillStyle='#07121f';ctx.fillRect(0,0,width,height);
  ctx.font='11px system-ui';ctx.textBaseline='middle';ctx.fillStyle=colors.text;
- canvas.onmousemove=null;canvas.onmouseleave=null;
  if(!secondBars.length){
+  clearPointer(canvas);secondHover=null;
   ctx.fillText('Chưa có nến giao dịch trong 2 phút gần nhất',8,height/2);
   showSecondOHLC(null);return;
  }
- const high=Math.max(...secondBars.map(bar=>bar.high)),low=Math.min(...secondBars.map(bar=>bar.low));
- const padding=(high-low)*0.08||Math.max(high*0.00001,1e-8);
  const bottom=height-22,top=14,left=6;
- const right=Math.max(left+1,width-14-ctx.measureText(format(high+padding,8)).width);
- const step=(right-left)/secondWindow,start=secondEnd-secondWindow+1;
+ const start=secondEnd-secondWindow+1,quote=currentChartQuote();
+ const prices=secondBars.flatMap(b=>[b.low,b.high]);
+ if(quote&&quote.time>=start*1000&&quote.time<(secondEnd+1)*1000)prices.push(quote.price);
+ const {lo,hi,ticks:priceTicks}=chartPriceScale(Math.min(...prices),Math.max(...prices),
+  Math.max(2,Math.min(7,Math.floor((bottom-top)/42))));
+ const right=priceAxisRight(ctx,width,left,priceTicks,lo,hi);
+ const step=(right-left)/secondWindow;
  const x=time=>left+(time-start+0.5)*step;
- const y=price=>top+(high+padding-price)/(high-low+2*padding)*(bottom-top);
- for(let i=0;i<=4;i++){
-  const price=high+padding-i*(high-low+2*padding)/4,yy=y(price);
-  line(ctx,[[left,yy],[right,yy]],colors.grid,1);ctx.fillText(format(price,8),right+5,yy);
+ const y=price=>top+(hi-price)/(hi-lo)*(bottom-top);
+ for(const price of priceTicks){
+  const yy=y(price);
+  line(ctx,[[left,yy],[right,yy]],colors.grid,1);ctx.fillText(formatChartPrice(price),right+5,yy);
  }
  const labelStep=width<520?60:30;
  for(let t=Math.ceil(start/labelStep)*labelStep;t<=secondEnd;t+=labelStep){
@@ -933,13 +1178,26 @@ function drawSecondChart(){
   ctx.fillStyle=color;
   ctx.fillRect(xx-bodyWidth/2,Math.min(y(bar.open),y(bar.close)),bodyWidth,Math.max(1,Math.abs(y(bar.open)-y(bar.close))));
  }
- const hover=()=>showSecondOHLC(secondHover==null?secondBars.at(-1):secondBars.find(b=>b.time===secondHover));
- hover();
- canvas.onmousemove=e=>{
-  const col=Math.floor((e.clientX-canvas.getBoundingClientRect().left-left)/step);
-  secondHover=col>=0&&col<secondWindow?start+col:null;hover();
+ const bounds={left,right,top,bottom,width,height,lo,hi,y};
+ drawPinnedChartPrice(ctx,bounds);
+ const latest=secondBars.at(-1);
+ const valid=quote&&quote.time>=start*1000&&quote.time<(secondEnd+1)*1000;
+ const guide=valid?quote.price:latest.close;
+ drawQuoteGuide(ctx,bounds,guide,y(guide),latest.open,Boolean(valid));
+ const atTime=new Map(secondBars.map(candle=>[candle.time,candle]));
+ const snap=mx=>{
+  const time=Math.min(secondEnd,start+Math.floor((mx-left)/step));
+  return {time,x:x(time),label:secondTime.format(time*1000)};
  };
- canvas.onmouseleave=()=>{secondHover=null;hover();};
+ function describe(at){
+  secondHover=at.time;
+  const candle=atTime.get(at.time);
+  if(candle)showSecondOHLC(candle);
+  else $('secondOHLC').textContent=at.label+' · Chưa có nến cho giây này';
+ }
+ function leave(){secondHover=null;showSecondOHLC(latest);}
+ if(!chartPointers.get(canvas)?.point)leave();
+ installCrosshair(canvas,ctx,bounds,snap,describe,leave);
 }
 async function refreshSecondChart(){
  if(secondRead)return;
@@ -955,6 +1213,7 @@ async function refreshSecondChart(){
   if(secondRead!==controller)return;
   if(data.symbol!==chartSymbol||!Number.isSafeInteger(data.serverTime)||!Array.isArray(data.candles))
    throw Error('Dữ liệu nến không hợp lệ');
+  secondQuote=quoteFromChartFrame(data,data.serverTime*1000+999);
   secondEnd=data.serverTime;
   const oldest=Math.max(secondEnd-secondWindow+1,data.earliestTime??Infinity);
   const bars=new Map(secondBars.filter(c=>c.time>=oldest&&c.time<=secondEnd).map(c=>[c.time,c]));
@@ -964,10 +1223,13 @@ async function refreshSecondChart(){
     c.low<=Math.min(c.open,c.close)&&c.high>=Math.max(c.open,c.close))bars.set(c.time,c);
   }
   secondBars=[...bars.values()].sort((a,b)=>a.time-b.time);
+  observeChartPrecision(data.tickSize,secondBars);
   $('secondStatus').textContent=data.live?'Trực tiếp':data.state==='live'?'Đang chờ giao dịch':'Luồng giá gián đoạn';
   drawSecondChart();
  }catch(e){
   if(secondRead!==controller)return;
+  secondQuote=null;
+  drawSecondChart();
   $('secondStatus').textContent=(e.name==='AbortError'?'Server chậm phản hồi':'Chưa đọc được nến')+
    (secondEnd?' · cập nhật cuối '+secondTime.format(secondEnd*1000):'');
  }finally{
@@ -979,39 +1241,112 @@ function syncSecondPolling(){
  const active=secondsMode&&chartPageActive&&!document.hidden&&secondInView;
  if(!active){
   clearInterval(secondTimer);secondTimer=null;
-  secondRead?.abort();secondRead=null;
+  secondRead?.abort();secondRead=null;secondQuote=null;
   return;
  }
  if(secondTimer!==null)return;
  $('secondStatus').textContent='Đang đồng bộ';
  refreshSecondChart();secondTimer=setInterval(refreshSecondChart,1000);
 }
+let m15Timer=null,m15Read=null,m15InView=true;
+function isStreamCandle(bar,closed,now){
+ if(!bar||bar.closed!==closed||!Number.isSafeInteger(bar.time)||bar.time%M15!==0||
+    bar.closeTime!==bar.time+M15-1||bar.time>now)return false;
+ const prices=[bar.open,bar.high,bar.low,bar.close];
+ return (closed?bar.closeTime<now:bar.closeTime>=now)&&prices.every(p=>Number.isFinite(p)&&p>0)&&
+  bar.high>=Math.max(bar.open,bar.close)&&bar.low<=Math.min(bar.open,bar.close);
+}
+async function refreshM15Live(){
+ if(m15Read)return;
+ const controller=new AbortController();m15Read=controller;
+ const timeout=setTimeout(()=>controller.abort(),4000);
+ try{
+  const response=await fetch('/api/unified/chart-live?symbol='+encodeURIComponent(chartSymbol),
+   {cache:'no-store',signal:controller.signal});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const data=await response.json();
+  if(m15Read!==controller)return;
+  if(data.symbol!==chartSymbol||!Number.isSafeInteger(data.serverTime))throw Error('Dữ liệu giá không hợp lệ');
+  setChartTickSize(data.tickSize);
+  m15Quote=quoteFromChartFrame(data,data.serverTime);
+  openM15=data.live&&isStreamCandle(data.candle,false,data.serverTime)?data.candle:null;
+  const closed=data.closedCandle;
+  if(data.live&&isStreamCandle(closed,true,data.serverTime)&&closed.time>(state?.candles.at(-1)?.time??-Infinity)){
+   recentM15Closes.set(closed.time,closed);
+   if(recentM15Closes.size>96)recentM15Closes.delete(recentM15Closes.keys().next().value);
+  }
+  if(!state&&(openM15||recentM15Closes.size))state={
+   symbol:chartSymbol,candles:[],series:[],signals:[],fills:[],comparisons:[],historyGroups:[],tradeSequences:[],settings:{}
+  };
+  $('m15LiveStatus').textContent=data.live?'Trực tiếp · 1 giây':'Chờ giá trực tiếp';
+  drawAll();
+ }catch{
+  if(m15Read!==controller)return;
+  openM15=null;m15Quote=null;
+  $('m15LiveStatus').textContent='Luồng giá gián đoạn';drawAll();
+ }finally{
+  clearTimeout(timeout);
+  if(m15Read===controller)m15Read=null;
+ }
+}
+function syncChartPolling(){
+ syncSecondPolling();
+ if(secondsMode||!chartPageActive||document.hidden||!m15InView){
+  clearInterval(m15Timer);m15Timer=null;
+  m15Read?.abort();m15Read=null;m15Quote=null;openM15=null;
+  return;
+ }
+ if(m15Timer!==null)return;
+ $('m15LiveStatus').textContent='Chờ giá trực tiếp';
+ refreshM15Live();m15Timer=setInterval(refreshM15Live,1000);
+}
 function initializeChartInterval(){
  const select=$('chartInterval'),key='occ.chart.interval',m15Subtitle=$('chartSubtitle').textContent;
  let saved;
  try{saved=localStorage.getItem(key);}catch{}
+ restoreChartGuide();showGuideTools();
+ $('placePriceGuide').onclick=()=>{placingGuide=!placingGuide;showGuideTools();};
+ $('clearPriceGuide').onclick=()=>{
+  guidePrice=null;placingGuide=false;
+  try{localStorage.removeItem(guideKey);}catch{}
+  showGuideTools();drawAll();
+ };
+ window.addEventListener('storage',event=>{
+  if(event.key!==guideKey&&event.key!==null)return;
+  restoreChartGuide();showGuideTools();drawAll();
+ });
+ document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&placingGuide){placingGuide=false;showGuideTools();}
+ });
  select.value=!chartParams.has('history')&&saved==='1s'?'1s':'15m';
  $('secondSymbol').textContent=chartSymbol+' · 1 giây · 2 phút gần nhất';
  function apply(){
+  placingGuide=false;showGuideTools();
   secondsMode=select.value==='1s';
   $('chartSubtitle').textContent=secondsMode?'Nến 1 giây · Giá khớp Binance Futures':m15Subtitle;
   document.documentElement.classList.toggle('secondsMode',secondsMode);
   if(secondsMode){drawSecondChart();}
-  syncSecondPolling();
   if(!secondsMode){drawAll();refresh();}
+  syncChartPolling();
  }
  select.onchange=()=>{try{localStorage.setItem(key,select.value);}catch{}apply();};
- document.addEventListener('visibilitychange',syncSecondPolling);
- window.addEventListener('pagehide',()=>{chartPageActive=false;syncSecondPolling();});
- window.addEventListener('pageshow',()=>{chartPageActive=true;syncSecondPolling();});
+ document.addEventListener('visibilitychange',syncChartPolling);
+ window.addEventListener('pagehide',()=>{chartPageActive=false;syncChartPolling();});
+ window.addEventListener('pageshow',()=>{chartPageActive=true;syncChartPolling();});
  if(typeof IntersectionObserver!=='undefined'){
-  const observer=new IntersectionObserver(entries=>{secondInView=entries.at(-1).isIntersecting;syncSecondPolling();});
-  observer.observe($('secondPanel'));
+  const observer=new IntersectionObserver(entries=>{
+   for(const entry of entries){
+    if(entry.target===$('secondPanel'))secondInView=entry.isIntersecting;
+    else m15InView=entry.isIntersecting;
+   }
+   syncChartPolling();
+  });
+  observer.observe($('secondPanel'));observer.observe(document.querySelector('.grid'));
  }
  apply();
 }
 initializeChartInterval();
-setInterval(()=>{if(!secondsMode&&!document.hidden)refresh();},60000);
+setInterval(()=>{if(!secondsMode&&chartPageActive&&!document.hidden&&m15InView)refresh();},60000);
 </script>
 </body>
 </html>

@@ -34,7 +34,7 @@ export function buildVerifiedTradeSequences(groups=[],fills=[]){
    events.push({
     id:g.groupId+'/'+head.orderId+'/'+role,groupId:g.groupId,
     role,side:g.side,orderId:String(head.orderId),time:at,
-    price:round(price,5),qtyBTC:round(qty),
+    price,qtyBTC:round(qty),
     realizedUSDT:round(items.reduce((n,x)=>n+Number(x.realized||0),0)),
     feeUSDT:items.every(x=>x.asset==='USDT')?
      round(items.reduce((n,x)=>n+Number(x.fee||0),0)):null,

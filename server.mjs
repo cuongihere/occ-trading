@@ -127,7 +127,7 @@ export const chartDaysParam=value=>{
  return d;
 };
 async function getComparisonCandles(days=7,symbol='BTCUSDT'){
- const now=Date.now(),cacheKey=symbol+':'+days,cache=compareCandleCache.get(cacheKey);
+ const now=portfolio.feeds.get(symbol)?.now?.()??Date.now(),cacheKey=symbol+':'+days,cache=compareCandleCache.get(cacheKey);
  if(cache&&cache.expiresAt>now)return cache;
  if(compareCandleTasks.has(cacheKey))return compareCandleTasks.get(cacheKey);
  const task=(async()=>{
@@ -163,11 +163,15 @@ async function getComparisonCandles(days=7,symbol='BTCUSDT'){
    get('4h',{startTime:String(start-12*H4),endTime:String(now),limit:'300'}),
    readM15()
   ]);
-  if(h.length<20||m15.length<50)
+  if(h.length<8||m15.length<50)
    throw Error('Not enough Binance M15/H4 history for OCC chart');
   const last=Number(m15.at(-1)?.[0]);
   if(last<now-3*M15)throw Error('Stale Binance M15 chart history');
-  const result={h4:h,m15,days,expiresAt:Date.now()+45000};
+  // A REST snapshot of a still-open bar must never become an apparent
+  // final close simply because the cache is read after the quarter hour.
+  const completed=m15.filter(bar=>Number(bar[6])<now);
+  const nextClose=(Math.floor(now/M15)+1)*M15;
+  const result={h4:h,m15:completed,days,expiresAt:Math.min(now+45000,nextClose)};
   compareCandleCache.set(cacheKey,result);
   return result;
  })();
@@ -175,7 +179,7 @@ async function getComparisonCandles(days=7,symbol='BTCUSDT'){
  try{return await task;}finally{compareCandleTasks.delete(cacheKey);}
 }
 async function readChartComparison(days=7,symbol='BTCUSDT'){
- const {h4,m15}=await getComparisonCandles(days,symbol),now=Date.now();
+ const {h4,m15}=await getComparisonCandles(days,symbol),now=portfolio.feeds.get(symbol)?.now?.()??Date.now();
  const session=portfolio.get(symbol);if(!session)throw Error('Unknown chart symbol');
  const saved=readVerifiedChartHistory(session.ledgerPath,now-30*DAY);
  const model=buildOCCChartComparison({h4,m15,
@@ -193,7 +197,12 @@ async function readChartComparison(days=7,symbol='BTCUSDT'){
     liveReadbackError='Vị thế Binance chưa đối chiếu đủ OCC Algo ID; không vẽ SL/TP chưa xác minh.';
   }catch(e){liveReadbackError='Không đọc được SL/TP hiện tại: '+e.message;}
  }
- return {...model,livePosition,liveReadbackError};
+ if(!portfolio.chartTickSize(symbol)){
+  // History can be opened while the socket is still warming up. Metadata is
+  // optional so a failed public lookup does not discard valid candle history.
+  try{await portfolio.exchangeInfo();}catch{}
+ }
+ return {...model,tickSize:portfolio.chartTickSize(symbol),livePosition,liveReadbackError};
 }
 const server=createServer((req,res)=>{
  track(handleRequest(req,res)).catch(error=>{
@@ -416,6 +425,7 @@ async function handleRequest(req,res){
     if(!/^\d{1,12}$/.test(since))throw Error('since phải là thời gian Unix tính bằng giây.');
     return res.end(JSON.stringify(portfolio.secondCandleSnapshot(symbol,Number(since))));
    }
+   if(u.pathname==='/api/unified/chart-live')return res.end(JSON.stringify(portfolio.chartLiveSnapshot(symbol)));
    if(u.pathname==='/api/unified/quote-stream')return quoteStream.subscribe(symbol,res);
    if(u.pathname==='/api/unified/quote')return res.end(JSON.stringify(portfolio.marketSnapshot(symbol)));
    if(u.pathname==='/api/unified/sizing')return res.end(JSON.stringify(

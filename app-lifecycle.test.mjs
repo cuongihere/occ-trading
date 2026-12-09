@@ -22,7 +22,7 @@ async function until(read){
 function processExists(pid){
  try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}
 }
-async function setup(t,{supervised}){
+async function setup(t,{supervised,marketFixture=''}){
  const dir=mkdtempSync(join(tmpdir(),'occ shutdown '));
  const socket=createServer();
  socket.listen(0,'127.0.0.1');
@@ -42,6 +42,7 @@ async function setup(t,{supervised}){
   appendFileSync(join(dir,'processes'),process.pid+'\\n');
   process.on('exit',code=>writeFileSync(join(dir,'exit-'+process.pid),String(code)));
   globalThis.fetch=async()=>{throw Error('Offline lifecycle fixture');};
+  ${marketFixture}
   BrowserFutures.prototype.manualMarketExit=async function(){
    writeFileSync(join(dir,'started'),'');
    while(!existsSync(join(dir,'release')))await delay(10);
@@ -82,6 +83,50 @@ async function setup(t,{supervised}){
  return {dir,url,child,exit,status,post,first,intent};
 }
 
+test('Historical chart preserves raw tick and replaces a pre-close REST snapshot with the actual final candle',async t=>{
+ const quarter=900000,hour4=16*quarter,boundary=120000*hour4;
+ const {dir,url}=await setup(t,{supervised:true,marketFixture:`
+  const boundary=${boundary},quarter=${quarter};
+  Date.now=()=>existsSync(join(dir,'after-close'))?boundary+20:boundary-20;
+  globalThis.fetch=async input=>{
+   const url=new URL(input);
+   let result;
+   if(url.pathname.endsWith('/exchangeInfo')){
+    result={symbols:[{symbol:'BTCUSDT',filters:[{filterType:'PRICE_FILTER',tickSize:'0.10000000'}]}]};
+   }else if(url.pathname.endsWith('/klines')){
+    const p=url.searchParams,period=p.get('interval')==='4h'?quarter*16:quarter;
+    const start=Number(p.get('startTime')),end=Number(p.get('endTime'));
+    result=[];
+    for(let time=Math.ceil(start/period)*period;time<=end;time+=period){
+     const last=time===boundary-quarter&&period===quarter;
+     const close=last?(Date.now()<boundary?9999:106):100;
+     result.push([time,'100',String(Math.max(100,close)),'100',String(close),'1',time+period-1]);
+    }
+   }else{throw Error('Only public chart data is available');}
+   return {ok:true,json:async()=>result};
+  };
+ `});
+ const read=async()=>{
+  const res=await fetch(url+'/api/binance/occ-chart-compare?days=1&symbol=BTCUSDT');
+  assert.equal(res.status,200);return res.json();
+ };
+ const before=await read();
+ assert.equal(before.tickSize,'0.10000000');
+ assert.ok(before.candles.every(b=>b.time<boundary-quarter));
+ writeFileSync(join(dir,'after-close'),'');
+ const after=await read();
+ assert.equal(after.candles.at(-1).time,boundary-quarter);
+ assert.equal(after.candles.at(-1).close,106);
+ assert.equal(after.candles.some(b=>b.close===9999),false);
+ const live=await (await fetch(url+'/api/unified/chart-live?symbol=BTCUSDT')).json();
+ const seconds=await (await fetch(url+'/api/unified/second-candles?symbol=BTCUSDT')).json();
+ for(const snapshot of [live,seconds]){
+  assert.equal(snapshot.tickSize,after.tickSize);
+  assert.equal(snapshot.live,false);
+  assert.equal(snapshot.lastPrice,null);
+ }
+});
+
 test('supervised restart authenticates the request and holds the data lock until a disconnected client’s operation finishes',{timeout:20000},async t=>{
  const {dir,url,child,exit,status,post,first,intent}=await setup(t,{supervised:true});
  assert.equal(first.app,'occ-futures');
@@ -101,6 +146,13 @@ test('supervised restart authenticates the request and holds the data lock until
  const history=await seconds.json();
  assert.deepEqual(history.candles,[]);assert.equal(history.earliestTime,null);
  assert.equal(history.live,false);assert.ok(Number.isInteger(history.serverTime));
+ const chartLiveResponse=await fetch(url+'/api/unified/chart-live?symbol=BTCUSDT');
+ assert.equal(chartLiveResponse.status,200);
+ const chartLive=await chartLiveResponse.json();
+ assert.equal(chartLive.symbol,'BTCUSDT');assert.equal(chartLive.live,false);
+ for(const name of ['lastPrice','lastExchangeAt','tickSize','candle','closedCandle'])assert.equal(chartLive[name],null);
+ assert.ok(Math.abs(chartLive.serverTime/1000-history.serverTime)<5);
+ assert.equal((await fetch(url+'/api/unified/chart-live?symbol=UNKNOWNUSDT')).status,409);
  assert.equal((await fetch(url+'/api/unified/second-candles?symbol=BTCUSDT&since=oops')).status,409);
  const comparison=await fetch(url+'/api/entry-comparison');
  assert.equal(comparison.status,200);
