@@ -10,6 +10,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
+import {MarketQuoteStream} from './market-quote-stream.mjs';
 import {readLiveReport} from './binance-live-stats.mjs';
 import {buildOCCChartComparison,projectVerifiedChartPosition,readVerifiedChartHistory} from './futures-chart-compare.mjs';
 import {BrowserFutures} from './futures-browser-service.mjs';
@@ -40,7 +41,8 @@ const lock=new DatabaseSync(resolve(dir,'runner-lock.sqlite'));
 try{lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS lock_owner(id INTEGER);');}
 catch{console.error('Another OCC Futures process owns this data directory.');process.exit(1);}
 const browserFutures=new BrowserFutures({dataDir:dir});
-const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures});
+const quoteStream=new MarketQuoteStream(symbol=>portfolio.marketSnapshot(symbol));
+const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,onMarketQuote:symbol=>quoteStream.publish(symbol)});
 const liveSignalEngine=new OCCSignalEngine();
 const btcMarketQuote=new BtcMarketQuote();
 const square=new SquarePublisher({dataDir:dir,fetchKlines:async({symbol='BTCUSDT',filledAt,limit=96})=>{
@@ -70,6 +72,7 @@ function track(task){
 let closing=false,status={state:'starting',message:'Synchronizing Binance Futures'};
 function statusEvent(s){
  status=s;if(closing)return;
+ quoteStream.publish('BTCUSDT');
  liveSignalEngine.setHealthy(s.state==='live');
  if(s.state!=='live')liveSignalEngine.setRunning(false);
  else if(liveSignalEngine.ready)liveSignalEngine.setRunning(true);
@@ -91,8 +94,8 @@ const feed=new BinanceFeed({
     .catch(e=>console.error('Futures AUTO:',e.message));
   }
  },
- onTrade(t){btcMarketQuote.updateTrade(t);},
- onMark(m){btcMarketQuote.updateMark(m);}
+ onTrade(t){if(btcMarketQuote.updateTrade(t))quoteStream.publish('BTCUSDT');},
+ onMark(m){if(btcMarketQuote.updateMark(m))quoteStream.publish('BTCUSDT');}
 });
 portfolio.attachMarket('BTCUSDT',{feed,engine:liveSignalEngine,quote:btcMarketQuote});
 const binancePreviewHtml=readFileSync(new URL('./BINANCE_UI_PREVIEW.html',import.meta.url),'utf8');
@@ -380,9 +383,13 @@ async function handleRequest(req,res){
     if(symbol!=='BTCUSDT'&&session.api)await session.refreshRealHistory();
     return res.end(JSON.stringify({symbol,...readLiveReport(session.ledgerPath,{symbol})}));
    }
-   if(u.pathname==='/api/unified/quote')return res.end(JSON.stringify({
-    symbol,price:await portfolio.quote(symbol),at:Date.now()
-   }));
+   if(u.pathname==='/api/unified/second-candles'){
+    const since=u.searchParams.get('since')??'0';
+    if(!/^\d{1,12}$/.test(since))throw Error('since phải là thời gian Unix tính bằng giây.');
+    return res.end(JSON.stringify(portfolio.secondCandleSnapshot(symbol,Number(since))));
+   }
+   if(u.pathname==='/api/unified/quote-stream')return quoteStream.subscribe(symbol,res);
+   if(u.pathname==='/api/unified/quote')return res.end(JSON.stringify(portfolio.marketSnapshot(symbol)));
    if(u.pathname==='/api/unified/sizing')return res.end(JSON.stringify(
     session.sizingPreview(session.config,await portfolio.quote(symbol))));
    throw Error('Unknown unified API');
@@ -474,7 +481,7 @@ async function finishShutdown(state,acknowledged){
  portfolio.reconciliationStopped=true;
  // Fence queued signals and stop new monitoring runs. A dispatched entry must
  // finish its protection/checkpoint before disconnecting its signed session.
- portfolio.stopFeeds();
+ portfolio.stopFeeds();quoteStream.close();
  watchlistScanner.stop();allScanner.stop();
  for(const request of readingBodies)if(!request.complete)request.destroy();
  await Promise.allSettled([...activeWork,portfolio.lock,watchlistScanner.running,allScanner.running]);

@@ -1,5 +1,11 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Theo dõi giá và nến 1 giây
+
+Trên biểu đồ của mã đang xem, chọn **Khung nến → 1 giây** để theo dõi hai phút gần nhất. OCC ghép giá mở, cao, thấp và đóng của mỗi giây từ các giao dịch Binance gửi qua WebSocket, theo thời gian khớp trên sàn. Biểu đồ cập nhật mỗi giây khi đang xem. Giây thiếu dữ liệu được để trống. Sau khi mở lại server, lịch sử giây bắt đầu tích lũy lại từ các giao dịch mới nhận.
+
+Ô **Last** hiển thị giá khớp gần nhất của mã đã chọn. Ô **Mark** dùng luồng giá đánh dấu riêng của Binance. Cả hai cập nhật độc lập với việc đồng bộ tài khoản. Chọn **15 phút · OCC** để xem tín hiệu và các lệnh trên biểu đồ chiến lược. OCC vẫn xét tín hiệu khi nến M15 đóng.
+
 ## Tự đối soát lệnh trên Binance
 
 Khi app đang chạy và đã kết nối Binance Futures, mỗi **15 phút** OCC kiểm tra từng mã đã kết nối, kể cả mã đang **AUTO OFF**. App cũng kiểm tra khi kết nối lại và khi phát hiện lỗi bảo vệ trong lúc xử lý lệnh. Lệnh đã khớp vẫn được đặt SL/TP ngay trong luồng vào lệnh. Mở **Nhật ký bot → Nhóm sự kiện → Đối soát tự động** để xem lý do và kết quả theo từng mã.

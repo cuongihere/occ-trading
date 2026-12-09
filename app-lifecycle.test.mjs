@@ -91,6 +91,22 @@ test('supervised restart authenticates the request and holds the data lock until
  const chart=await fetch(url+'/api/binance/occ-chart-compare?days=1&symbol=BTCUSDT');
  assert.equal(chart.status,503);
  assert.equal((await status()).instanceId,first.instanceId);
+ // An open price stream must serve the cached feed offline and must not hold up restart.
+ const price=await fetch(url+'/api/unified/quote?symbol=BTCUSDT');
+ assert.equal(price.status,200);
+ const snapshot=await price.json();
+ assert.equal(snapshot.symbol,'BTCUSDT');assert.equal(snapshot.price,null);
+ const seconds=await fetch(url+'/api/unified/second-candles?symbol=BTCUSDT&since=1');
+ assert.equal(seconds.status,200);
+ const history=await seconds.json();
+ assert.deepEqual(history.candles,[]);assert.equal(history.earliestTime,null);
+ assert.equal(history.live,false);assert.ok(Number.isInteger(history.serverTime));
+ assert.equal((await fetch(url+'/api/unified/second-candles?symbol=BTCUSDT&since=oops')).status,409);
+ const stream=await fetch(url+'/api/unified/quote-stream?symbol=BTCUSDT');
+ assert.match(stream.headers.get('content-type'),/text\/event-stream/);
+ const reader=stream.body.getReader();
+ const frame=new TextDecoder().decode((await reader.read()).value);
+ assert.equal(JSON.parse(frame.split('\n')[0].slice(6)).lastPrice,null);
  const path='/control/app/restart';
  for(const options of [{origin:'https://example.test'},{'x-occ-local':'0'},{'x-occ-lifecycle':'stale'}]){
   assert.equal((await post(path,first.token,{headers:options})).status,403);
@@ -113,6 +129,7 @@ test('supervised restart authenticates the request and holds the data lock until
  try{assert.throws(()=>lock.exec('BEGIN EXCLUSIVE'),/locked/);}finally{lock.close();}
  writeFileSync(join(dir,'release'),'');
  assert.deepEqual(await exit,[75,null]);
+ while(!(await reader.read()).done){}
  assert.ok(existsSync(join(dir,'finished')));
  assert.equal(readFileSync(join(dir,'futures-live-intent.json'),'utf8'),intent);
  const released=new DatabaseSync(join(dir,'runner-lock.sqlite'));

@@ -1,5 +1,6 @@
 // Public Binance USD-M perpetual data only. No account/order endpoint.
 // Official migration: https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice
+import {SecondCandles} from './second-candles.mjs';
 const REST = 'https://fapi.binance.com';
 const streamURL = symbol => {
   const streamSymbol = symbol.toLowerCase();
@@ -11,7 +12,7 @@ export class BinanceFeed {
   constructor(callbacks = {}) {
     this.symbol = callbacks.symbol === undefined ? 'BTCUSDT' : callbacks.symbol;
     if (typeof this.symbol !== 'string' || !/^[A-Z0-9]{2,20}USDT$/.test(this.symbol)) throw new Error('Mã hợp đồng USD-M không hợp lệ.');
-    this.contractType = null;
+    this.contractType = null; this.secondCandles = new SecondCandles();
     this.cb = callbacks; this.generation = 0; this.state = 'disconnected'; this.offset = 0;
     this.lastTradeId = -1; this.lastClosed = 0; this.manual = true;
     this.failures = 0; this.clock = callbacks.clock || (() => Date.now());
@@ -110,6 +111,7 @@ export class BinanceFeed {
       if (!(price>0) || !Number.isFinite(time) || this.now()-time>10000 || time>this.now()+5000) return;
       this.lastTradeTime=time;
       if(id<=this.lastTradeId) return; this.lastTradeId=id;
+      this.secondCandles.add(price,time,id);
       if(live && this.lastMarketTime && this.now()-this.lastMarketTime<=10000 && this.state!=='live') { this.failures=0; this.status('live',`Dữ liệu trực tiếp Binance USD-M • ${this.symbol} perpetual`); }
       // Historical buffer is never a fill event.
       if(live) this.cb.onTrade?.({symbol:this.symbol,price,time,id,receivedAt,exchangeAt:eventTime});

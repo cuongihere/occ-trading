@@ -16,6 +16,7 @@ import {syncOCCPnlHistory} from './futures-live-history.mjs';
 const MARKET='https://fapi.binance.com';
 export const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
 const MAX_ADDITIONAL_SYMBOLS=12;
+const PEER_QUOTE_MAX_AGE_MS=5000;
 // Every symbol uses the same encrypted Binance credentials. Peers may read
 // that vault to verify a restart binding, but never replace or delete it.
 const sharedReadOnlyVault=btc=>({
@@ -24,14 +25,14 @@ const sharedReadOnlyVault=btc=>({
  save:()=>{},delete:()=>{}
 });
 export class UnifiedPortfolio{
- constructor({dataDir,btc,clock=Date.now,monotonicClock=()=>performance.now(),publicGet=null,feedFactory=callbacks=>new BinanceFeed(callbacks)}){
+ constructor({dataDir,btc,clock=Date.now,monotonicClock=()=>performance.now(),publicGet=null,onMarketQuote=()=>{},feedFactory=callbacks=>new BinanceFeed(callbacks)}){
   if(!btc||!btc.symbol||btc.symbol!=='BTCUSDT')throw Error('Canonical BTC executor required');
   this.dir=resolve(dataDir);this.file=resolve(this.dir,'unified-symbols.json');
   this.btc=btc;this.clock=clock;this.monotonicClock=monotonicClock;
   this.publicGet=publicGet||this.fetchMarket.bind(this);
   this.peers=new Map();this.engines=new Map();this.marketCache=null;this.marketAt=0;
   this.pnlArchives=new Map();
-  this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
+  this.onMarketQuote=onMarketQuote;this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
   this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
   this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();this.watchRetries=new WeakMap();
@@ -125,12 +126,13 @@ export class UnifiedPortfolio{
  }
  startFeed(symbol){
   if(!this.peers.has(symbol)||this.feeds.has(symbol))return;
-  const quote=new BtcMarketQuote({symbol,clock:this.clock,maxAgeMs:5000});
+  const quote=new BtcMarketQuote({symbol,clock:this.clock,maxAgeMs:PEER_QUOTE_MAX_AGE_MS});
   let feed;
   const current=()=>this.feeds.get(symbol)===feed;
   feed=this.feedFactory({symbol,clock:this.clock,
    onStatus:state=>{
     if(!current())return;
+    this.onMarketQuote(symbol);
     const engine=this.engines.get(symbol);
     if(engine){engine.setHealthy(state.state==='live');engine.setRunning(engine.ready&&state.state==='live');}
     this.log(symbol,'FEED_STATUS',state.state+' · '+state.message);
@@ -142,8 +144,8 @@ export class UnifiedPortfolio{
     engine.setHealthy(false);engine.setRunning(false);this.engines.set(symbol,engine);
     this.log(symbol,'WARMUP','Đã đồng bộ nến; chờ WebSocket trực tiếp. Không giao dịch nến lịch sử.');
    },
-   onTrade:trade=>{if(current())quote.updateTrade(trade);},
-   onMark:mark=>{if(current())quote.updateMark(mark);},
+   onTrade:trade=>{if(current()&&quote.updateTrade(trade))this.onMarketQuote(symbol);},
+   onMark:mark=>{if(current()&&quote.updateMark(mark))this.onMarketQuote(symbol);},
    onCandle:(bar,opts)=>{
     if(!current())return;
     const engine=this.engines.get(symbol);if(!engine?.ready)return;
@@ -166,7 +168,25 @@ export class UnifiedPortfolio{
   this.feedsStarted=false;
   const feeds=[...this.feeds.values()];this.feeds.clear();
   for(const feed of feeds)feed.disconnect();
-  this.engines.clear();this.marketQuotes.clear();
+  this.engines.clear();
+  for(const symbol of this.marketQuotes.keys())this.onMarketQuote(symbol);
+  this.marketQuotes.clear();
+ }
+ marketSnapshot(symbol){
+  const feed=this.feeds.get(symbol);
+  const quote=this.marketQuotes.get(symbol)??new BtcMarketQuote({
+   symbol,clock:this.clock,maxAgeMs:symbol==='BTCUSDT'?undefined:PEER_QUOTE_MAX_AGE_MS
+  });
+  const snapshot=quote.snapshot({healthy:feed?.healthy()??false,state:feed?.state??'disconnected'});
+  return {...snapshot,maxAgeMs:quote.maxAgeMs,price:snapshot.lastPrice,at:snapshot.lastReceivedAt};
+ }
+ secondCandleSnapshot(symbol,since=0){
+  const feed=this.feeds.get(symbol);
+  const exchangeNow=feed?.now?.();
+  const serverTime=Math.floor((Number.isSafeInteger(exchangeNow)?exchangeNow:this.clock())/1000);
+  const {state,live}=this.marketSnapshot(symbol);
+  const history=feed?.secondCandles?.read(serverTime,since)??{earliestTime:null,candles:[]};
+  return {symbol,state,live,serverTime,...history};
  }
  marketStatus(symbol){
   const feed=this.feeds.get(symbol),engine=this.engines.get(symbol);
@@ -257,6 +277,7 @@ export class UnifiedPortfolio{
   s.close();const feed=this.feeds.get(symbol);this.feeds.delete(symbol);feed?.disconnect();
   this.peers.delete(symbol);this.engines.delete(symbol);this.marketQuotes.delete(symbol);this.lastSignals.delete(symbol);
   this.rows=this.rows.filter(x=>x.symbol!==symbol);this.persist();
+  this.onMarketQuote(symbol);
   this.log(symbol,'REMOVED','Đã xác minh Binance FLAT và sạch lệnh; giữ dữ liệu kiểm toán trên ổ đĩa');
   return this.status();
  }

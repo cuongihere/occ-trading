@@ -130,6 +130,7 @@ test('XAU TradFi bootstrap scopes REST, routed streams and metadata; retired soc
     feed.disconnect();
     emit({e:'aggTrade',E:BASE,T:BASE,s:'XAUUSDT',a:2,p:'4000'});
     assert.equal(trades.length,1);
+    assert.equal(feed.secondCandles.read(BASE/1000,0).candles[0].high,3000);
   } finally {feed.disconnect();globalThis.fetch=oldFetch;globalThis.WebSocket=oldWS;}
 });
 test('non-BTC bootstrap requires verified USDT quote and margin assets and a supported trading contract',async()=>{
@@ -152,4 +153,36 @@ test('non-BTC bootstrap requires verified USDT quote and margin assets and a sup
       } finally {feed.disconnect();}
     }
   } finally {globalThis.fetch=oldFetch;globalThis.WebSocket=oldWS;}
+});
+
+
+test('One-second chart uses exchange trade time and all prices, including within-second wicks',()=>{
+ const {feed,seen,advance}=fixture('XAUUSDT');
+ const start=BASE/1000;
+ advance(5000);
+ const asTrade=(id,offset,price)=>({e:'aggTrade',E:BASE+5000,s:'XAUUSDT',a:id,T:BASE+offset,p:String(price)});
+ // The chart can retain observed bootstrap trades, while execution still gets no buffered ticks.
+ feed.consume(asTrade(1,100,40),false);
+ assert.equal(seen.trades.length,0);
+ feed.consume(asTrade(2,250,44));
+ feed.consume(asTrade(3,900,42));
+ feed.consume(asTrade(4,900,39));
+ feed.consume(asTrade(5,3000,50));
+ feed.consume(asTrade(6,50,36));
+ feed.consume(asTrade(6,60,1)); // Duplicate id is ignored.
+ feed.consume({e:'markPriceUpdate',s:'XAUUSDT',E:BASE+5000,p:'25'});
+ assert.throws(()=>feed.consume({...asTrade(7,5000,100),s:'BTCUSDT'}),/Sai hợp đồng/);
+ const bar={time:start,open:36,high:44,low:36,close:39};
+ const next={time:start+3,open:50,high:50,low:50,close:50};
+ assert.deepEqual(feed.secondCandles.read(start+5,0),{earliestTime:start,candles:[bar,next]});
+ assert.deepEqual(feed.secondCandles.read(start+5,start+3),{earliestTime:start,candles:[next]});
+ assert.deepEqual(feed.secondCandles.read(start+5,start+4),{earliestTime:start,candles:[]});
+ assert.deepEqual(feed.secondCandles.read(start+902,0),{earliestTime:start+3,candles:[next]});
+ // A newer bar can reuse the old slot without stale data resurfacing.
+ advance(898000);
+ feed.consume({...asTrade(8,903000,60),E:BASE+903000});
+ assert.deepEqual(feed.secondCandles.read(start+903,0),{earliestTime:start+903,candles:[
+  {time:start+903,open:60,high:60,low:60,close:60}
+ ]});
+ assert.deepEqual(feed.secondCandles.read(start+1803,0),{earliestTime:null,candles:[]});
 });

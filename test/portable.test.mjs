@@ -41,7 +41,7 @@ test('Server is Futures-only and Paper routes are gone',()=>{
 });
 test('Windows workflow tests and bundles all required runtime files',()=>{
  const build=read('BUILD_PORTABLE.ps1'),workflow=read('.github/workflows/windows-portable.yml');
- for(const file of ['server.mjs','server-feed.mjs','occ-signal-engine.mjs',
+ for(const file of ['server.mjs','server-feed.mjs','market-quote-stream.mjs','second-candles.mjs','occ-signal-engine.mjs',
   'square-publisher.mjs','square-chart-render.mjs','START_WINDOWS.bat',
   'START_WINDOWS.vbs','RUN_WINDOWS.ps1','BOOTSTRAP_RUNTIME.ps1','occ-pnl-worker.mjs'])
   assert.ok(build.includes("'"+file+"'"),'missing build asset: '+file);

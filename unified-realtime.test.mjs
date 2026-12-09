@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {EventEmitter} from 'node:events';
+import {BtcMarketQuote} from './btc-market-quote.mjs';
+import {MarketQuoteStream} from './market-quote-stream.mjs';
 import {BrowserFutures} from './futures-browser-service.mjs';
 import {UnifiedPortfolio} from './unified-portfolio.mjs';
 import {H4,M15} from './occ-signal-engine.mjs';
@@ -17,13 +20,13 @@ const asCandle=b=>({time:b[0],open:Number(b[1]),close:Number(b[4]),closeTime:b[6
 const h4=Array.from({length:36},(_,i)=>bar(start+(i-32)*H4,H4));
 const history=Array.from({length:50},(_,i)=>bar(start+i*M15,M15));
 
-async function fixture(t,{symbols=['XAUUSDT']}={}){
+async function fixture(t,{symbols=['XAUUSDT'],onMarketQuote}={}){
  const dir=mkdtempSync(join(tmpdir(),'occ-realtime-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  let now=history.at(-1)[6]+1000;
  const created=new Map(),entries=[];
  const btc=new BrowserFutures({dataDir:dir,credentialVault:vault()});
- const p=new UnifiedPortfolio({dataDir:dir,btc,clock:()=>now,
+ const p=new UnifiedPortfolio({dataDir:dir,btc,clock:()=>now,onMarketQuote,
   publicGet:async(path,params={})=>{
    if(path==='/fapi/v1/exchangeInfo')return {symbols:symbols.map(symbol=>({
     symbol,contractType:'TRADIFI_PERPETUAL',status:'TRADING',quoteAsset:'USDT',marginAsset:'USDT'
@@ -273,4 +276,68 @@ test('Removing an exchange-verified flat peer also disconnects its market stream
  assert.equal(p.feeds.has('XAUUSDT'),false);
  assert.equal(p.engines.has('XAUUSDT'),false);
  assert.equal(p.marketQuotes.has('XAUUSDT'),false);
+});
+
+
+test('Dashboard pushes the chosen feed immediately, expires silent prices, and never fetches a ticker',async t=>{
+ const stream=new MarketQuoteStream(symbol=>p.marketSnapshot(symbol));
+ const {p,prime,advance,getNow}=await fixture(t,{onMarketQuote:symbol=>stream.publish(symbol)});
+ await p.startFeeds();
+ p.publicGet=()=>{throw Error('Unexpected exchange REST lookup');};
+ t.mock.timers.enable({apis:['setInterval']});
+ const response=()=>{
+  const res=new EventEmitter();
+  res.frames=[];
+  res.writeHead=(status,headers)=>{
+   assert.equal(status,200);assert.match(headers['Content-Type'],/text\/event-stream/);
+  };
+  res.write=data=>{if(data.startsWith('data: '))res.frames.push(JSON.parse(data.slice(6)));return !res.full;};
+  res.end=()=>res.emit('close');
+  return res;
+ };
+ const xau=response(),btc=response();
+ stream.subscribe('XAUUSDT',xau);
+ stream.subscribe('BTCUSDT',btc);
+ assert.equal(xau.frames[0].price,null);
+ assert.equal(btc.frames[0].at,null);
+ const feed=prime();
+ assert.equal(xau.frames.at(-1).price,100);
+ assert.equal(xau.frames.at(-1).at,getNow());
+ assert.equal(btc.frames.length,1);
+ advance(3000);
+ const mark={symbol:'XAUUSDT',price:101,time:getNow(),receivedAt:getNow()};
+ feed.callbacks.onMark(mark);
+ assert.deepEqual(xau.frames.at(-1),p.marketSnapshot('XAUUSDT'));
+ assert.equal(xau.frames.at(-1).markPrice,101);
+ assert.equal(xau.frames.at(-1).markReceivedAt,getNow());
+ advance(2001);t.mock.timers.tick(1000);
+ assert.equal(xau.frames.at(-1).lastPrice,null);
+ assert.equal(xau.frames.at(-1).markPrice,101);
+ advance(3000);t.mock.timers.tick(1000);
+ assert.equal(xau.frames.at(-1).markPrice,null);
+
+ // A stalled local client skips intermediate trade ticks and catches up on drain.
+ xau.full=true;
+ const trade=price=>feed.callbacks.onTrade({symbol:'XAUUSDT',price,time:getNow(),receivedAt:getNow()});
+ trade(111);trade(112);trade(113);
+ assert.equal(xau.frames.at(-1).lastPrice,111);
+ xau.full=false;xau.emit('drain');
+ assert.equal(xau.frames.at(-1).lastPrice,113);
+ feed.live=false;feed.state='stale';feed.callbacks.onStatus({state:'stale',message:'loss'});
+ assert.equal(xau.frames.at(-1).state,'stale');
+ assert.equal(xau.frames.at(-1).lastPrice,null);
+ const btcSource=new BtcMarketQuote({clock:getNow});
+ const btcFeed={state:'live',healthy:()=>true,disconnect(){}};
+ p.attachMarket('BTCUSDT',{feed:btcFeed,quote:btcSource,engine:{}});
+ btcSource.updateTrade({price:70000,time:getNow(),receivedAt:getNow()});
+ stream.publish('BTCUSDT');
+ assert.equal(btc.frames.at(-1).lastPrice,70000);
+ assert.equal(xau.frames.at(-1).lastPrice,null);
+ xau.emit('close');
+ assert.equal(stream.groups.has('XAUUSDT'),false);
+ p.stopFeeds();stream.close();
+ assert.equal(btc.frames.at(-1).state,'disconnected');
+ assert.equal(btc.frames.at(-1).lastPrice,null);
+ assert.equal(stream.groups.size,0);
+ assert.equal(stream.timer,null);
 });

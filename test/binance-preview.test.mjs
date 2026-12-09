@@ -48,13 +48,13 @@ test('Actual leverage differs from bot config until explicit exchange-sync actio
  assert.match(html,/ÁP DỤNG/);
 });
 
-test('Binance Futures real BTC price is shown in header and refreshed independently of account API',()=>{
+test('Binance Futures Last and Mark use the selected symbol stream independently of the account API',()=>{
  const html=read('BINANCE_UI_PREVIEW.html'),server=read('server.mjs');
  for(const id of ['btcMarketTicker','btcLastPrice','btcMarketMark','btcLastState','btcPriceTime'])
   assert.match(html,new RegExp('id="'+id+'"'));
  assert.match(html,/BTCUSDT · LAST/);
- assert.match(html,/fetch\('\/api\/binance\/market'/);
- assert.match(html,/setInterval\(refreshMarketPrice,1000\)/);
+ assert.match(html,/new EventSource\('\/api\/unified\/quote-stream\?symbol='/);
+ assert.doesNotMatch(html,/fetch\('\/api\/binance\/market'|get\('\/api\/unified\/quote\?/);
  assert.match(html,/MẤT LUỒNG GIÁ/);
  assert.match(server,/btcMarketQuote\.updateTrade\(t\)/);
  assert.match(server,/btcMarketQuote\.updateMark\(m\)/);
@@ -172,7 +172,7 @@ test('reconnect recovery keeps manual check clickable with DPAPI key even after 
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
 });
 
-async function dashboardHarness({occPnl}={}){
+async function dashboardHarness({occPnl,browserGlobals={}}={}){
  const page=read('BINANCE_UI_PREVIEW.html');
  function element(){return {children:[],dataset:{},style:{},textContent:'',checked:false,
   get value(){return this._value??'';},set value(v){this._value=String(v);},
@@ -200,14 +200,13 @@ async function dashboardHarness({occPnl}={}){
    const symbol=new URL(path,'http://localhost').searchParams.get('symbol')||'BTCUSDT';
    return response(positions[symbol]||{status:'flat',warnings:[]});
   }
-  if(path.startsWith('/api/unified/quote?'))return response({price:1});
   if(options?.method==='POST')return new Promise(resolve=>{
    requests.push({path,data:JSON.parse(options.body),resolve:(body,ok)=>resolve(response(body,ok))});
   });
   return new Promise(()=>{}); // unrelated dashboard data never reaches the network
  };
  runInNewContext(page.match(/<script>([\s\S]*?)<\/script>/)[1],{document,fetch,
-  setInterval(fn,ms){timers.push({fn,ms});},setTimeout(){},clearTimeout(){},
+  setInterval(fn,ms){timers.push({fn,ms});},setTimeout(){},clearTimeout(){},...browserGlobals,
   confirm:message=>{confirmations.push(message);return operator.confirm;},prompt:()=>operator.answer,alert:message=>alerts.push(message)});
  const tick=()=>new Promise(done=>setImmediate(done));
  await tick();
@@ -220,6 +219,79 @@ async function dashboardHarness({occPnl}={}){
  const poll=timers.find(timer=>timer.fn.name==='refresh'&&timer.ms===1000).fn;
  return {el,rows,btc,verified,requests,confirmations,alerts,operator,tick,card,pick,feedback,refreshBtc,poll,positions,refreshPosition,refreshReport};
 }
+
+test('Selected ticker updates on push, expires Last and Mark independently and ignores the previous stream',async()=>{
+ let now=100000,nextTimer=0;
+ const streams=[],timeouts=new Map(),lifecycle={};
+ class EventSource{
+  constructor(url){this.url=url;streams.push(this);}
+  send(symbol,values){
+   this.onmessage({data:JSON.stringify({symbol,contract:'USD-M PERPETUAL',state:'live',live:true,
+    lastPrice:69234.51,lastReceivedAt:now,markPrice:69234.06,markReceivedAt:now,maxAgeMs:5000,...values})});
+  }
+  close(){this.closed=true;}
+ }
+ function advance(ms){
+  now+=ms;
+  for(const [id,t] of [...timeouts]){
+   if(t.at<=now){timeouts.delete(id);t.fn();}
+  }
+ }
+ const {el,pick,poll,refreshBtc,tick}=await dashboardHarness({browserGlobals:{
+  EventSource,Date:class extends Date{static now(){return now;}},
+  addEventListener(name,fn){lifecycle[name]=fn;},
+  setTimeout(fn,ms){const id=++nextTimer;timeouts.set(id,{fn,at:now+ms});return id;},
+  clearTimeout(id){timeouts.delete(id);}
+ }});
+ const btc=streams[0];
+ assert.equal(btc.url,'/api/unified/quote-stream?symbol=BTCUSDT');
+ btc.send('BTCUSDT');
+ assert.equal(el('btcLastPrice').textContent,'69,234.51');
+ assert.equal(el('markPrice').textContent,'69,234.06');
+ pick('NEARUSDT');
+ assert.equal(btc.closed,true);
+ const near=streams[1];
+ assert.equal(near.url,'/api/unified/quote-stream?symbol=NEARUSDT');
+ assert.equal(el('quoteSymbol').textContent,'NEARUSDT · LAST');
+ assert.equal(el('btcLastPrice').textContent,'—');
+ assert.equal(el('btcMarketMark').textContent,'—');
+ btc.send('BTCUSDT');
+ assert.equal(el('btcLastPrice').textContent,'—');
+ near.send('BTCUSDT');
+ assert.equal(el('btcLastPrice').textContent,'—');
+ near.send('NEARUSDT',{lastPrice:2.1774,markPrice:2.174659,markReceivedAt:now-4000});
+ // The quote is delivered while the selected position fetch is outstanding.
+ assert.equal(el('btcLastPrice').textContent,'2.1774');
+ assert.equal(el('btcMarketMark').textContent,'2.174659');
+ await tick();await poll();await refreshBtc();
+ assert.equal(el('altMark').textContent,'2.174659');
+ assert.equal(el('btcLastPrice').textContent,'2.1774');
+ pick('NEARUSDT');
+ assert.equal(streams.length,2);
+ advance(1001);
+ assert.equal(el('btcMarketMark').textContent,'—');
+ assert.equal(el('btcLastPrice').textContent,'2.1774');
+ advance(4000);
+ assert.equal(el('btcLastPrice').textContent,'—');
+ near.send('NEARUSDT',{live:false,lastPrice:null,markPrice:2.181});
+ assert.equal(el('btcLastPrice').textContent,'—');
+ assert.equal(el('btcMarketMark').textContent,'2.181');
+ near.onerror();
+ assert.equal(el('btcMarketMark').textContent,'—');
+ assert.equal(el('btcLastState').textContent,'ĐANG KẾT NỐI LẠI');
+ near.send('NEARUSDT',{lastPrice:2.185});
+ assert.equal(el('btcLastPrice').textContent,'2.185');
+ lifecycle.pagehide();
+ assert.equal(near.closed,true);
+ lifecycle.pageshow({persisted:true});
+ assert.equal(el('btcLastPrice').textContent,'—');
+ assert.equal(streams[2].url,near.url);
+ pick('BTCUSDT');
+ assert.equal(streams[2].closed,true);
+ near.send('NEARUSDT');
+ assert.equal(el('btcLastPrice').textContent,'—');
+ assert.equal(el('markPrice').textContent,'—');
+});
 
 test('Dashboard shows per-symbol SL/TP management with AUTO off only for a live, attached OCC position',async()=>{
  const {el,rows,btc,pick,card,requests,refreshBtc,poll,tick}=await dashboardHarness();
@@ -500,7 +572,6 @@ test('Trade sidebar preserves separate API, live quote and scoped Auto settings 
  assert.match(html,/@media\(max-width:750px\)/);
  assert.match(html,/function updateAutoConfigSnapshot\(\)/);
  assert.match(html,/updateAutoConfigSnapshot\(\);/);
- assert.match(html,/setInterval\(refreshMarketPrice,1000\)/);
  const js=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(js);assert.doesNotThrow(()=>new Function(js));
 });
