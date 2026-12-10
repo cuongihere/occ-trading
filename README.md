@@ -8,7 +8,7 @@ exchange-confirmed STOP and TP1/TP2/TP3, and optional Binance Square chart posts
 **Paper Trading is not available in the application or Windows build.** Historical
 paper fixtures remain only as development/regression tests and are never executed.
 
-The **So sánh vào lệnh** tab records the first live price that satisfies the intrabar OCC crossover and the confirmed M15 close for each opportunity. It runs with AUTO off, includes withdrawn signals, and compares reference prices and lead times without submitting orders. Observations persist in `data/entry-comparison.sqlite`.
+The **So sánh vào lệnh** tab records the first live price that satisfies the intrabar OCC crossover and the confirmed M15 close for each opportunity. It runs with AUTO off, includes withdrawn signals, and compares reference prices and lead times without submitting orders. Its confirmation fraction counts only fully observed, settled early signals; it is not a trading win rate. Price advantage is shown as a percentage, with averages limited to fully observed confirmed pairs. Withdrawn signals are not labeled losses, and interrupted observations remain excluded even if both prices are present. Observations persist in `data/entry-comparison.sqlite`.
 
 ## Run on Windows
 

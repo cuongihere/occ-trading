@@ -55,6 +55,51 @@ test('entry comparison filters the persisted sample and computes statistics befo
  } finally { await service.close(); }
 });
 
+test('mixed observed states keep the 7 / 16 confirmation denominator and matched-only price and time averages',async t=>{
+ const service=new EntryComparisons(temp(t)),symbol='BTCUSDT';
+ const start=Math.floor(Date.now()/M15)*M15-20*M15;
+ try {
+  const observer=service.forSymbol(symbol);
+  observer.resume(start);
+  function crossing(time,side='LONG') {
+   const triggerPrice=side==='LONG'?90:110;
+   observer.trade({symbol,time:time+334000,price:side==='LONG'?99.7838:100.2162},
+    {barTime:time,previous:side==='LONG'?-1:1,triggerPrice});
+   return {symbol,barTime:time,side,triggerPrice};
+  }
+  for(let i=0;i<16;i++) {
+   const time=start+i*M15,side=i%2?'SHORT':'LONG';
+   const signal=crossing(time,side),matched=i<7;
+   observer.close(bar(symbol,time,matched?100:side==='LONG'?89:111),matched?signal:null);
+  }
+  const interrupted=start+16*M15,signal=crossing(interrupted);
+  observer.interrupt();observer.resume(interrupted+335000);
+  observer.close(bar(symbol,interrupted,200),signal);
+  const confirmedOnly=start+17*M15;
+  observer.close(bar(symbol,confirmedOnly,100),{symbol,barTime:confirmedOnly,side:'LONG',triggerPrice:90});
+  crossing(start+18*M15);
+  const result=await service.read(query());
+  assert.equal(result.total,19);
+  assert.equal(result.summary.matched,7);
+  assert.equal(result.summary.withdrawn,9);
+  assert.equal(result.summary.pending,1);
+  assert.equal(result.summary.confirmedOnly,1);
+  assert.equal(result.summary.incomplete,1);
+  assert.equal(result.summary.confirmationRate,43.75);
+  assert.ok(Math.abs(result.summary.averageImprovementBps-21.62)<1e-10);
+  assert.equal(result.summary.averageLeadMs,566000);
+  const incomplete=result.rows.find(row=>row.status==='INCOMPLETE');
+  assert.equal(incomplete.earlyPrice,99.7838);
+  assert.equal(incomplete.confirmedPrice,200);
+  assert.equal(incomplete.improvementBps,null);
+  assert.equal(incomplete.leadMs,null);
+  for(const row of result.rows.filter(row=>row.status!=='CONFIRMED')) {
+   assert.equal(row.improvementBps,null);
+   assert.equal(row.leadMs,null);
+  }
+ } finally { await service.close(); }
+});
+
 test('unclean restart preserves early evidence and excludes incomplete pairs from aggregates',async t=>{
  const dir = temp(t), symbol = 'ETHUSDT';
  const time = Math.floor(Date.now()/M15)*M15-M15;

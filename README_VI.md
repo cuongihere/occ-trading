@@ -4,7 +4,11 @@
 
 Mở tab **So sánh vào lệnh** để đối chiếu hai cách vào cùng mã, cùng chiều trong cùng nến M15. Cột vào sớm dùng giá giao dịch Binance đầu tiên thỏa điều kiện OCC trong nến. Cột M15 dùng giá đóng của nến khi bộ OCC đang chạy xác nhận giao cắt. Mỗi chiều được ghi tối đa một lần trong một nến, kể cả khi giá cắt qua lại nhiều lần.
 
-Chênh lệch dương nghĩa là vào sớm có giá tham chiếu tốt hơn (mua thấp hơn cho LONG, bán cao hơn cho SHORT). Một điểm cơ bản, viết tắt là bp, bằng 0,01%. Tỷ lệ được M15 xác nhận lấy số tín hiệu sớm được xác nhận chia cho tổng số tín hiệu sớm đã có kết luận. Chênh lệch giá và thời gian vào sớm trung bình chỉ tính trên các cặp có đủ hai giá. Các số này chưa tính phí, trượt giá hay khả năng khớp LIMIT.
+Lợi thế giá hiển thị bằng **%**: số dương nghĩa là vào sớm có giá tham chiếu tốt hơn (mua thấp hơn cho LONG, bán cao hơn cho SHORT), so với giá lúc M15 đóng. Chẳng hạn **+0,2162%** tương đương **+21,62 bp** ở giao diện cũ. Trung bình lợi thế giá và thời gian vào sớm chỉ tính trên các cặp được M15 xác nhận và quan sát đầy đủ, có cả hai giá. Đây là so sánh giá tham chiếu, chưa đo lãi/lỗ hay tính phí, trượt giá và khả năng khớp LIMIT.
+
+Hai ô **được M15 xác nhận / không được M15 xác nhận** ghi rõ số mẫu trên tổng số tín hiệu sớm đã có kết luận. Ví dụ 7 được xác nhận và 9 không được xác nhận tương ứng **7/16 = 43,75%**, không phải tỷ lệ thắng giao dịch. Một tín hiệu không được xác nhận cũng không tự đồng nghĩa với một lệnh thua. Các dòng chỉ có giá M15, đang chờ đóng nến hoặc thiếu dữ liệu không nằm trong mẫu tính tỷ lệ này. Dòng thiếu dữ liệu vẫn bị loại khỏi so sánh giá dù có hiển thị hai giá.
+
+Bảng chính đặt cạnh nhau **giá vào sớm tham chiếu** và **giá khi M15 đóng**, kèm lợi thế giá, thời gian sớm hơn và trạng thái xác nhận. Rê chuột lên một dòng để xem ngưỡng OCC. Mở phần **Cách đọc bảng** để xem ý nghĩa các trạng thái.
 
 Server thu thập từ luồng giá công khai của các mã trong app, kể cả khi AUTO tắt hoặc bạn đang xem tab khác. Khi vừa khởi động hoặc kết nối lại giữa nến, app đợi nến đầy đủ kế tiếp để ghi lần vượt ngưỡng đầu tiên. Tab vẫn có thể ghi riêng tín hiệu M15. Mẫu bị gián đoạn được giữ riêng và loại khỏi thống kê so sánh. Lịch sử được lưu trong `data/entry-comparison.sqlite`; bộ lọc mặc định hiển thị 1 ngày. Tab chỉ đọc dữ liệu và không gửi lệnh.
 
