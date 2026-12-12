@@ -284,3 +284,10 @@ test('comparison recovers from read errors; hidden tabs abort work and never sen
   assert.equal(el('liveTradePanel').hidden,false);assert.equal(el('liveTradeTab').focused,true);
   assertReadOnly(requests);
 });
+
+test('Square has its own workspace and cancels comparison reads without trade calls',async()=>{
+ const {el,requests,poll}=workbench();el('entryComparisonTab').onclick();
+ el('squareTab').onclick();assert.equal(el('liveTradePanel').hidden,true);assert.equal(el('entryComparisonPanel').hidden,true);assert.equal(el('squarePanel').hidden,false);
+ assert.equal(requests[0].options.signal.aborted,true);poll();assert.equal(requests.length,1);
+ el('squareTab').onkeydown({key:'Home',preventDefault(){}});assert.equal(el('squarePanel').hidden,true);assert.equal(el('liveTradePanel').hidden,false);assertReadOnly(requests);
+});

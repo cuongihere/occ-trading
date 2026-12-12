@@ -911,7 +911,9 @@ body.coinAlt #altAutoControl{display:none!important}
 .comparisonBrand{display:none}
 body:has(#entryComparisonPanel:not([hidden])) .comparisonBrand{display:block}
 body:has(#entryComparisonPanel:not([hidden])) :is(#currentSymbolLabel,#connection,#openHistoryBtn,#openBotActivity,.app>footer){display:none!important}
-#entryComparisonPanel[hidden],#liveTradePanel[hidden]{display:none!important}
+#entryComparisonPanel[hidden],#liveTradePanel[hidden],#squarePanel[hidden]{display:none!important}
+#squarePanel{min-width:0;display:grid;gap:14px;margin:4px 0 16px;color:var(--terminal-text)}
+#squarePanel .squareSettings{margin:0;padding:16px}#squarePanel .squareMode{padding:14px}#squarePanel .squareModeHeading strong{font-size:14px}#squarePanel .squareModeFields label{font-size:12px}#squarePanel .squareModeStatus{font-size:12px}#squarePanel .squareMode h2{font-size:15px;margin:0 0 8px}#squareDisclaimer{line-height:1.6;margin:0;color:#e2c999}.squareHistoryScroll{overflow:auto;max-height:48dvh}.squareHistoryScroll table{width:100%;min-width:650px}.squareHistoryScroll th,.squareHistoryScroll td{text-align:left;white-space:normal;padding:10px;overflow-wrap:anywhere}body:has(#squarePanel:not([hidden])) .comparisonBrand{display:block}body:has(#squarePanel:not([hidden])) :is(#currentSymbolLabel,#connection,#openHistoryBtn,#openBotActivity,.app>footer){display:none!important}html:has(#squarePanel:not([hidden])){overflow:auto!important}body:has(#squarePanel:not([hidden])){overflow:visible!important}
 html:has(#entryComparisonPanel:not([hidden])){overflow:auto!important}
 body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
 #entryComparisonPanel{min-width:0;display:grid;gap:16px;margin:4px 0 16px;color:var(--terminal-text)}
@@ -945,6 +947,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
  <nav class="workspaceTabs" role="tablist" aria-label="Không gian làm việc">
   <button type="button" id="liveTradeTab" role="tab" aria-selected="true" aria-controls="liveTradePanel">Giao dịch</button>
   <button type="button" id="entryComparisonTab" role="tab" aria-selected="false" aria-controls="entryComparisonPanel" tabindex="-1">So sánh vào lệnh</button>
+   <button type="button" id="squareTab" role="tab" aria-selected="false" aria-controls="squarePanel" tabindex="-1">Binance Square</button>
  </nav>
  <div class="controls">
  <span id="connection" class="status">CHƯA KẾT NỐI</span>
@@ -1049,53 +1052,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   <div class="settingActions"><div class="row"><button id="save" class="primary">Lưu cấu hình</button>
 <button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button></div>
 <span id="settingStatus" class="small">Tự lưu · Auto OFF khi sửa</span></div>
-<div class="squareSettings" aria-label="Binance Square tự động đăng bài sau khi Entry Futures khớp">
- <div class="squareTitle">BINANCE SQUARE · 3 NHÓM ĐĂNG BÀI RIÊNG BIỆT</div>
- <div class="squareMode">
-  <div class="squareModeHeading"><strong>BTC · GIAO DỊCH THẬT</strong>
-   <label class="squareToggle" style="flex-direction:row;margin:0"><input type="checkbox" id="squareEnabled" disabled><span>ON/OFF BTC</span></label></div>
-  <div class="squareModeFields">
-   <label>Giới hạn BTC / ngày<input id="squareBtcDaily" type="number" min="1" max="20" step="1" value="15"></label>
-   <button id="squareBtcSave" type="button" class="minor">Lưu giới hạn BTC</button>
-  </div>
-  <div class="squareModeStatus">Chỉ đăng khi Entry BTCUSDT thật khớp và SL/TP Binance đã xác minh.</div>
- </div>
- <div class="squareKeyControls">
-  <input id="squareKey" type="password" autocomplete="new-password" spellcheck="false"
-   placeholder="Square OpenAPI key (khác API Futures)">
-  <button type="button" class="minor" id="squareSaveKey">Lưu khóa Square</button>
-  <button type="button" class="minor" id="squareForgetKey">Xóa khóa</button>
-  <a id="squareLastImage" target="_blank" rel="noopener noreferrer" href="/api/square/latest-chart.png">Xem ảnh chart</a>
- </div>
- <div class="small" id="squareStatus" role="status">BTC Square đang OFF · chỉ đăng Entry đã khớp thật.</div>
- <div class="squareModes">
-  <div class="squareMode">
-   <div class="squareModeHeading"><strong>LIST 1 · QUÉT CÁC COIN ĐƯỢC CHỌN VÀ ĐĂNG</strong>
-    <label class="squareToggle" style="flex-direction:row;margin:0"><input id="squareListEnabled" type="checkbox" disabled><span>ON/OFF List 1</span></label></div>
-   <div class="squareModeFields">
-    <label class="symbolInput">Danh sách mã (phân cách bằng dấu phẩy)
-     <input id="squareListSymbols" type="text" placeholder="ETH, SOL, BNB" autocomplete="off"></label>
-    <label>Bài / lần quét<input id="squareListPerCycle" type="number" min="1" max="3" step="1" value="2"></label>
-    <label>Bài / ngày<input id="squareListDaily" type="number" min="1" max="20" step="1" value="10"></label>
-    <label>Thanh khoản 24h tối thiểu (USDT)<input id="squareListMinVolume" type="number" min="0" step="1000000" value="10000000"></label>
-    <button id="squareListSave" type="button" class="minor">Lưu List 1</button>
-   </div>
-   <div id="squareListStatus" class="squareModeStatus" role="status">List 1 đang OFF.</div>
-  </div>
-  <div class="squareMode">
-   <div class="squareModeHeading"><strong>LIST 2 · QUÉT TOÀN BỘ FUTURES USDT VÀ ĐĂNG</strong>
-    <label class="squareToggle" style="flex-direction:row;margin:0"><input id="squareAllEnabled" type="checkbox" disabled><span>ON/OFF ALL</span></label></div>
-   <div class="squareModeFields">
-    <label>Bài / lần quét<input id="squareAllPerCycle" type="number" min="1" max="3" step="1" value="3"></label>
-    <label>Bài / ngày<input id="squareAllDaily" type="number" min="1" max="20" step="1" value="15"></label>
-    <label>Thanh khoản 24h tối thiểu (USDT)<input id="squareAllMinVolume" type="number" min="0" step="1000000" value="10000000"></label>
-    <button id="squareAllSave" type="button" class="minor">Lưu ALL</button>
-   </div>
-   <div id="squareAllStatus" class="squareModeStatus" role="status">List 2 đang OFF.</div>
-  </div>
- </div>
- <div class="small">List 1 / ALL: chỉ đăng tín hiệu OCC M15 từ nến Binance công khai; <strong>chưa phải giao dịch đã khớp</strong>. BTC có nhóm riêng; coin trong List 1 được loại khỏi ALL để tránh trùng bài. Tự đăng dùng Square OpenAPI key riêng, không dùng API Futures.</div>
-</div>
+
    </div>
   </details>
  </div>
@@ -1201,7 +1158,59 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   <dt>Chênh lệch giá</dt><dd>Số dương là vào sớm mua thấp hơn với LONG hoặc bán cao hơn với SHORT. Số âm là chờ M15 có giá tốt hơn. Tỷ lệ dùng giá M15 làm mốc. Rê chuột lên dòng để xem ngưỡng OCC.</dd>
  </dl></details>
 </section>
-<section id="unifiedPositions" class="portfolioTable">
+<section id="squarePanel" role="tabpanel" aria-labelledby="squareTab" hidden>
+ <div class="entryHeading"><div><h1>Binance Square</h1><p>Thêm mã vào danh sách và lưu. Khi bật tự đăng, app chờ tín hiệu M15 mới rồi đăng bài kèm chart, Entry/SL/TP tham khảo.</p></div></div>
+ <div class="squareSettings" aria-label="Cấu hình đăng bài Binance Square độc lập">
+ <div class="squareTitle">KẾT NỐI SQUARE OPENAPI</div>
+ <div class="squareKeyControls">
+  <input id="squareKey" type="password" autocomplete="new-password" spellcheck="false"
+   placeholder="Square OpenAPI key (khác API Futures)">
+  <button type="button" class="minor" id="squareSaveKey">Lưu khóa Square</button>
+  <button type="button" class="minor" id="squareForgetKey">Xóa khóa</button>
+  <a id="squareLastImage" target="_blank" rel="noopener noreferrer" href="/api/square/latest-signal-chart.png">Xem ảnh tín hiệu gần nhất</a>
+ </div>
+ <div class="small" id="squareStatus" role="status">Đang kiểm tra kết nối Square…</div>
+ <div class="squareModes">
+  <div class="squareMode">
+   <div class="squareModeHeading"><strong>DANH SÁCH MÃ MUỐN ĐĂNG</strong>
+    <label class="squareToggle" style="flex-direction:row;margin:0"><input id="squareListEnabled" type="checkbox" disabled><span>Tự đăng danh sách</span></label></div>
+   <div class="squareModeFields">
+    <label class="symbolInput">Danh sách mã (phân cách bằng dấu phẩy)
+     <input id="squareListSymbols" type="text" placeholder="BTC, ETH, SOL, XAU, 1000PEPE" autocomplete="off"></label>
+    <label>Bài / lần quét<input id="squareListPerCycle" type="number" min="1" max="3" step="1" value="2"></label>
+    <label>Bài / ngày<input id="squareListDaily" type="number" min="1" max="20" step="1" value="10"></label>
+    <label>Thanh khoản 24h tối thiểu (USDT)<input id="squareListMinVolume" type="number" min="0" step="1000000" value="10000000"></label>
+    <label>SL (%)<input id="squareListSl" type="number" min="0.01" max="30" step="0.01" value="0.8"></label>
+    <label>TP1 (%)<input id="squareListTp1" type="number" min="0.01" max="30" step="0.01" value="1.5"></label>
+    <label>TP2 (%)<input id="squareListTp2" type="number" min="0.01" max="30" step="0.01" value="3"></label>
+    <label>TP3 (%)<input id="squareListTp3" type="number" min="0.01" max="30" step="0.01" value="5"></label>
+    <button id="squareListSave" type="button" class="minor">Lưu danh sách</button>
+   </div>
+   <div id="squareListStatus" class="squareModeStatus" role="status">List 1 đang OFF.</div>
+  </div>
+  <div class="squareMode">
+   <div class="squareModeHeading"><strong>TÙY CHỌN · QUÉT TOÀN BỘ FUTURES USDT</strong>
+    <label class="squareToggle" style="flex-direction:row;margin:0"><input id="squareAllEnabled" type="checkbox" disabled><span>Tự đăng ALL</span></label></div>
+   <div class="squareModeFields">
+    <label>Bài / lần quét<input id="squareAllPerCycle" type="number" min="1" max="3" step="1" value="3"></label>
+    <label>Bài / ngày<input id="squareAllDaily" type="number" min="1" max="20" step="1" value="15"></label>
+    <label>Thanh khoản 24h tối thiểu (USDT)<input id="squareAllMinVolume" type="number" min="0" step="1000000" value="10000000"></label>
+    <label>SL (%)<input id="squareAllSl" type="number" min="0.01" max="30" step="0.01" value="0.8"></label>
+    <label>TP1 (%)<input id="squareAllTp1" type="number" min="0.01" max="30" step="0.01" value="1.5"></label>
+    <label>TP2 (%)<input id="squareAllTp2" type="number" min="0.01" max="30" step="0.01" value="3"></label>
+    <label>TP3 (%)<input id="squareAllTp3" type="number" min="0.01" max="30" step="0.01" value="5"></label>
+    <button id="squareAllSave" type="button" class="minor">Lưu ALL</button>
+   </div>
+   <div id="squareAllStatus" class="squareModeStatus" role="status">List 2 đang OFF.</div>
+  </div>
+ </div>
+ <div class="small">Chỉ đăng tín hiệu M15 từ nến Binance công khai. Không cần kết nối API Futures, thêm mã vào Trade hay bật AUTO Trade. Khi bật cả hai danh sách, mã trong danh sách riêng được ưu tiên. Tắt ALL nếu chỉ muốn đăng mã đã chọn.</div>
+</div>
+ <section class="squareMode"><h2>Nội dung cảnh báo trên mọi bài</h2><p id="squareDisclaimer">Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục. Chưa phải giao dịch đã khớp.</p></section>
+ <section class="entryList"><div class="entryListHeader"><h2>Lịch sử bài đăng</h2><span id="squareHistoryStatus" role="status">Đang tải…</span></div>
+ <div class="squareHistoryScroll"><table><thead><tr><th>Thời gian tín hiệu</th><th>Mã / chiều</th><th>Nhóm</th><th>Trạng thái</th><th>Bài đăng / lỗi</th></tr></thead><tbody id="squareHistoryRows"></tbody></table></div></section>
+ </section>
+ <section id="unifiedPositions" class="portfolioTable">
  <strong>Vị thế & AUTO · Tất cả mã</strong><span id="unifiedPortfolioSummary" class="small" style="float:right">Đang đồng bộ Binance…</span>
  <div class="scroll"><table><thead><tr><th>Coin</th><th>AUTO</th><th>Chiều</th>
  <th>Khối lượng</th><th>Entry</th><th>PnL mở</th><th>SL/TP</th><th>Xem</th></tr></thead>
@@ -2005,21 +2014,32 @@ async function squareRefresh(){
   ]);
   if(!res.ok||!scanRes.ok)throw Error('Square status HTTP '+res.status+' / '+scanRes.status);
   const s=await res.json(),scans=await scanRes.json();
-  $('squareEnabled').disabled=!s.keyStored;
-  $('squareEnabled').checked=s.enabled===true;
   $('squareListEnabled').disabled=!s.keyStored;
   $('squareAllEnabled').disabled=!s.keyStored;
   $('squareListEnabled').checked=scans.watchlist.config.enabled===true;
   $('squareAllEnabled').checked=scans.all.config.enabled===true;
-  $('squareLastImage').style.display=s.last?.chartReady?'inline-block':'none';
-  $('squareStatus').textContent=(s.keyStored?'Square key đã mã hóa':'Chưa kết nối Square key')+
-   ' · BTC '+(s.enabled?'ON':'OFF')+' · '+s.btcDailyUsed+'/'+s.btcMaxDailyPosts+' bài/ngày'+
-   (s.last?' · Entry '+s.last.orderId+': '+s.last.status+
-    (s.last.url?' · '+s.last.url:'')+(s.last.error?' · '+s.last.error:''):'');
+  $('squareLastImage').style.display=s.signalChartReady?'inline-block':'none';
+  $('squareStatus').textContent=s.keyStored?'Square key đã lưu · độc lập với Trade':'Chưa kết nối Square key';
+  const history=$('squareHistoryRows'),posts=s.signalPosts||[];
+  const labels={SENT:'Đã đăng',REVIEW_REQUIRED:'Cần kiểm tra thủ công',QUEUED:'Đang chờ',UPLOADING:'Đang tải ảnh',PUBLISHING:'Đang đăng'};
+  $('squareHistoryStatus').textContent=posts.length+' bài gần nhất';
+  history.replaceChildren();
+  for(const p of posts){
+   const tr=document.createElement('tr');
+   for(const value of [new Date(p.at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}),p.symbol+' '+String(p.key||'').split(':').at(-1),p.channel==='WATCHLIST'?'Danh sách':'ALL',labels[p.status]||p.status]){
+    const td=document.createElement('td');td.textContent=value;tr.append(td);
+   }
+   const td=document.createElement('td');td.textContent=p.error||'';
+   if(typeof p.url==='string'&&/^https:\/\/(www\.)?binance\.com\//i.test(p.url)){const link=document.createElement('a');link.href=p.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Xem bài';td.append(link);}
+   tr.append(td);history.append(tr);
+  }
+  if(!posts.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent='Chưa có bài tín hiệu';tr.append(td);history.append(tr);}
   const describe=(scope,label)=>{
    const c=scope.config;
    return label+' '+(c.enabled?'ON':'OFF')+' · '+scope.dailyUsed+'/'+c.maxDailyPosts+
     ' bài/ngày · '+c.maxPerCycle+' bài/lần · quét '+scope.scanned+'/'+scope.tracked+' mã'+
+    (scope.unavailableSymbols?.length?' · Mã không hợp lệ/chưa giao dịch: '+scope.unavailableSymbols.join(', '):'')+
+    (scope.lastScanAt?' · Quét lúc '+new Date(scope.lastScanAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'')+
     (scope.lastError?' · '+scope.lastError:'')+
     (scope.lastPostResult?' · bài gần nhất '+scope.lastPostResult.symbol+': '+scope.lastPostResult.status:'');
   };
@@ -2027,12 +2047,12 @@ async function squareRefresh(){
   $('squareAllStatus').textContent=describe(scans.all,'ALL');
   if(!squareFormLoaded){
    squareFormLoaded=true;
-   $('squareBtcDaily').value=s.btcMaxDailyPosts;
    $('squareListSymbols').value=scans.watchlist.config.symbols.join(', ');
    for(const [group,scope] of [['List',scans.watchlist],['All',scans.all]]){
     $('square'+group+'PerCycle').value=scope.config.maxPerCycle;
     $('square'+group+'Daily').value=scope.config.maxDailyPosts;
     $('square'+group+'MinVolume').value=scope.config.minQuoteVolumeUSDT;
+    for(const [field,key] of [['Sl','slPercent'],['Tp1','tp1Percent'],['Tp2','tp2Percent'],['Tp3','tp3Percent']])$('square'+group+field).value=scope.config[key];
    }
   }
  }catch(e){$('squareStatus').textContent='Square: '+String(e.message||e);}
@@ -2041,19 +2061,16 @@ function squarePatch(group){
  return {maxPerCycle:Number($('square'+group+'PerCycle').value),
   maxDailyPosts:Number($('square'+group+'Daily').value),
   minQuoteVolumeUSDT:Number($('square'+group+'MinVolume').value),
+  ...Object.fromEntries([['Sl','slPercent'],['Tp1','tp1Percent'],['Tp2','tp2Percent'],['Tp3','tp3Percent']].map(([field,key])=>[key,Number($('square'+group+field).value)])),
   ...(group==='List'?{symbols:$('squareListSymbols').value}:{})};
 }
 async function saveSquareScanner(group,enabled){
  const endpoint=group==='List'?'watchlist':'all';
  const status=$('square'+group+'Status'),patch=squarePatch(group);
  if(typeof enabled==='boolean')patch.enabled=enabled;
- try{await request('square/'+endpoint+'/config',patch);await squareRefresh();}
+ try{await request('square/'+endpoint+'/config',patch);squareFormLoaded=false;await squareRefresh();status.textContent+=' · Đã lưu';}
  catch(e){await squareRefresh();status.textContent='Không lưu được: '+e.message;}
 }
-$('squareBtcSave').onclick=async()=>{
- try{await request('square/btc-limit',{maxDailyPosts:Number($('squareBtcDaily').value)});await squareRefresh();}
- catch(e){$('squareStatus').textContent=e.message;}
-};
 for(const group of ['List','All']){
  $('square'+group+'Save').onclick=()=>saveSquareScanner(group);
  $('square'+group+'Enabled').onchange=e=>{
@@ -2077,12 +2094,6 @@ $('squareForgetKey').onclick=async()=>{
  if(!confirm('Xóa Square OpenAPI key? Chức năng tự đăng Square sẽ OFF.'))return;
  try{await request('square/forget',{});$('squareKey').value='';await squareRefresh();}
  catch(e){$('squareStatus').textContent=e.message;}
-};
-$('squareEnabled').onchange=async e=>{
- const enabled=e.target.checked;
- if(enabled&&!confirm('TỰ ĐỘNG ĐĂNG BÀI CÔNG KHAI LÊN BINANCE SQUARE sau khi lệnh BTCUSDT Futures khớp và có SL/TP? Chỉ chia sẻ giá Entry/SL/TP, không có tên chiến lược.')){e.target.checked=false;return;}
- try{await request('square/on',{enabled});await squareRefresh();}
- catch(err){$('squareStatus').textContent=err.message;await squareRefresh();}
 };
 squareRefresh();
 setInterval(squareRefresh,30000);
@@ -2565,8 +2576,8 @@ const unifiedUI=(()=>{
 <script id="entryComparisonControls">
 (()=>{
  const el=id=>document.getElementById(id);
- const tradeTab=el('liveTradeTab'),comparisonTab=el('entryComparisonTab');
- const tradePanel=el('liveTradePanel'),panel=el('entryComparisonPanel');
+ const tradeTab=el('liveTradeTab'),comparisonTab=el('entryComparisonTab'),squareTab=el('squareTab');
+ const tradePanel=el('liveTradePanel'),panel=el('entryComparisonPanel'),squarePanel=el('squarePanel');
  const symbol=el('entrySymbol'),days=el('entryDays');
  const statusLabels={PENDING:'Chờ M15 đóng',CONFIRMED:'Được M15 xác nhận',WITHDRAWN:'Không được M15 xác nhận',CONFIRMED_ONLY:'Chỉ có tín hiệu M15',INCOMPLETE:'Thiếu dữ liệu'};
  const number=new Intl.NumberFormat('vi-VN',{maximumFractionDigits:2});
@@ -2681,19 +2692,19 @@ const unifiedUI=(()=>{
   el('entryRows').setAttribute('aria-busy','true');empty('Đang tải dữ liệu…');
   el('entryFeed').classList.remove('negative');el('entryFeed').textContent='';loadReport();
  }
- function selectTab(showComparison){
-  tradePanel.hidden=showComparison;panel.hidden=!showComparison;
-  for(const tab of [tradeTab,comparisonTab]){
-   const selected=showComparison===(tab===comparisonTab);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
-  }
-  if(showComparison)loadReport();else cancelRequest();
+ const tabs=[tradeTab,comparisonTab,squareTab],panels=[tradePanel,panel,squarePanel];
+ function selectTab(active){
+  tabs.forEach((tab,i)=>{
+   const selected=tab===active;panels[i].hidden=!selected;tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+  });
+  if(active===comparisonTab)loadReport();else cancelRequest();
  }
- for(const tab of [tradeTab,comparisonTab]){
-  tab.onclick=()=>selectTab(tab===comparisonTab);
+ for(const tab of tabs){
+  tab.onclick=()=>selectTab(tab);
   tab.onkeydown=event=>{
    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-   event.preventDefault();const next=event.key==='Home'?tradeTab:event.key==='End'?comparisonTab:tab===tradeTab?comparisonTab:tradeTab;
-   selectTab(next===comparisonTab);next.focus();
+   event.preventDefault();const next=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(tab)+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
+   selectTab(next);next.focus();
   };
  }
  symbol.onchange=days.onchange=()=>refreshView(1);el('entryPrev').onclick=()=>refreshView(page-1);el('entryNext').onclick=()=>refreshView(page+1);

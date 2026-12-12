@@ -14,7 +14,7 @@ const mask=e=>String(e?.message||e||'Unknown API failure')
 const n=x=>Number(x);
 const price=x=>{const n=Number(x);const digits=n>=100?1:n>=1?4:n>=0.01?6:9;
  return n.toLocaleString('en-US',{maximumFractionDigits:digits});};
-export const SQUARE_SIGNAL_DISCLAIMER='Đây là Tín hiệu phân tích kỹ thuật, chưa phải giao dịch đã khớp.';
+export const SQUARE_SIGNAL_DISCLAIMER='Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục. Chưa phải giao dịch đã khớp.';
 function levels(p){
  const entry=p?.entry,stop=p?.stop,tps=p?.tps;
  if(!entry||entry.symbol!=='BTCUSDT'||!stop||!Array.isArray(tps)||tps.length!==3||
@@ -168,10 +168,12 @@ export class SquarePublisher{
    btcDailyUsed,btcDailyRemaining:Math.max(0,this.btcMaxDailyPosts-btcDailyUsed),last:last?{
    kind:last.kind||'TRADE',symbol:last.symbol||'BTCUSDT',orderId:last.orderId,status:last.status,at:last.at,postedAt:last.postedAt||null,
    url:last.url||null,error:last.error||null,chartReady:last.chartReady||false}:null,
-   postCount:this.posts.filter(x=>(x.channel||'BTC')==='BTC'&&x.status==='SENT').length};
+   postCount:this.posts.filter(x=>(x.channel||'BTC')==='BTC'&&x.status==='SENT').length,
+   signalPosts:this.posts.filter(x=>x.kind==='SIGNAL').slice(-100).reverse().map(p=>({key:p.key,symbol:p.symbol,channel:p.channel,at:p.at,status:p.status,postedAt:p.postedAt,url:p.url,error:p.error,chartReady:p.chartReady})),
+   signalChartReady:this.posts.some(p=>p.kind==='SIGNAL'&&p.chartReady)};
  }
- latestImage(){
-  const post=[...this.posts].reverse().find(p=>p.chartReady&&(p.kind||'TRADE')==='TRADE'&&(p.channel||'BTC')==='BTC');
+ latestImage({signal=false}={}){
+  const post=[...this.posts].reverse().find(p=>p.chartReady&&(signal?p.kind==='SIGNAL':(p.kind||'TRADE')==='TRADE'&&(p.channel||'BTC')==='BTC'));
   if(!post)return null;
   const path=resolve(this.dir,post.filename||('entry-'+post.orderId+'.png'));
   return existsSync(path)?readFileSync(path):null;
