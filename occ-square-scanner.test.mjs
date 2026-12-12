@@ -46,14 +46,14 @@ function rig(t){
   advance(close){now+=M15;const last=Math.floor((now-1)/M15)*M15-M15;changes.set(last,close);}
  };
 }
-test('Comma-separated WATCHLIST normalizes symbols and excludes BTC trade channel',()=>{
+test('WATCHLIST normalizes and accepts BTC independently of trade',()=>{
  assert.deepEqual(parseWatchlist('eth, SOLUSDT, ethusdt, bnb'),['ETHUSDT','SOLUSDT','BNBUSDT']);
- assert.throws(()=>parseWatchlist('ETH,BTC'),/BTCUSDT/);
+ assert.deepEqual(parseWatchlist('ETH,BTC; XAUUSDT\nETH'),['ETHUSDT','BTCUSDT','XAUUSDT']);
  assert.throws(()=>parseWatchlist('ETH,INVALID-PAIR'),/hợp lệ/);
  const proposal=signalProposal({symbol:'SOLUSDT',barTime:base,
   side:'LONG',candleClose:100,triggerPrice:101});
  assert.equal(proposal.isExecuted,false);
- assert.match(SCANNER_DISCLAIMER,/chưa phải giao dịch đã khớp/);
+ assert.equal(SCANNER_DISCLAIMER,"Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.");
 });
 test('List 1 and ALL have independent daily and per-scan budgets with no duplicated coins',async t=>{
  const h=rig(t);
@@ -62,7 +62,7 @@ test('List 1 and ALL have independent daily and per-scan budgets with no duplica
  await h.list.tick({force:true});await h.all.tick({force:true});
  assert.deepEqual(h.list.status().config.symbols,['ETHUSDT']);
  assert.equal(h.list.status().tracked,1);
- assert.equal(h.all.status().tracked,2,'BTC and watchlist must be excluded from ALL');
+ assert.equal(h.all.status().tracked,3,'Only the selected watchlist is excluded from ALL');
  assert.equal(h.posts.length,0,'Warmup cannot publish past signals');
  h.advance(110);
  await h.list.tick({force:true});await h.all.tick({force:true});
@@ -102,4 +102,10 @@ test('Enabling scanner requires Square key; limits must be valid',t=>{
  assert.equal(h.list.config.enabled,false);
  assert.throws(()=>h.all.configure({maxPerCycle:4}),/Số bài\/chu kỳ/);
  assert.throws(()=>h.all.configure({maxDailyPosts:21}),/Số bài\/ngày/);
+});
+
+test('BTC publishes from public candle signals, without a trade or Futures key',async t=>{
+ const h=rig(t);h.list.configure({symbols:'BTC',enabled:true});await h.list.tick({force:true});
+ assert.deepEqual(h.list.status().trackedSymbols,['BTCUSDT']);assert.equal(h.posts.length,0);
+ h.advance(110);await h.list.tick({force:true});assert.equal(h.posts.length,1);assert.equal(h.posts[0].symbol,'BTCUSDT');assert.equal(h.posts[0].isExecuted,false);
 });
