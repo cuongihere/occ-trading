@@ -14,7 +14,7 @@ const mask=e=>String(e?.message||e||'Unknown API failure')
 const n=x=>Number(x);
 const price=x=>{const n=Number(x);const digits=n>=100?1:n>=1?4:n>=0.01?6:9;
  return n.toLocaleString('en-US',{maximumFractionDigits:digits});};
-export const SQUARE_SIGNAL_DISCLAIMER='Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục. Chưa phải giao dịch đã khớp.';
+export const SQUARE_SIGNAL_DISCLAIMER='Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.';
 function levels(p){
  const entry=p?.entry,stop=p?.stop,tps=p?.tps;
  if(!entry||entry.symbol!=='BTCUSDT'||!stop||!Array.isArray(tps)||tps.length!==3||

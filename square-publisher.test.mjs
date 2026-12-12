@@ -127,7 +127,7 @@ test('Square scanner publishes analytical signal with disclaimer and independent
  assert.equal(h.p.status().postCount,0,'BTC and WATCHLIST post counts are independent');
  assert.equal(h.p.status().last,null,'Signal must not be presented as BTC executed Entry');
  const body=JSON.parse(h.calls.find(x=>String(x.url).endsWith('/content/add')).body);
- assert.match(body.bodyTextOnly,/Chưa phải giao dịch đã khớp/i);
+ assert.doesNotMatch(body.bodyTextOnly,/chưa phải giao dịch đã khớp/i);
  assert.ok(body.bodyTextOnly.includes('Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục'));
  assert.equal(h.p.status().signalPosts[0].symbol,'ETHUSDT');
  assert.doesNotMatch(body.bodyTextOnly,/OCC|SMMA|khớp thật/);

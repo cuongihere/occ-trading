@@ -53,7 +53,7 @@ test('WATCHLIST normalizes and accepts BTC independently of trade',()=>{
  const proposal=signalProposal({symbol:'SOLUSDT',barTime:base,
   side:'LONG',candleClose:100,triggerPrice:101});
  assert.equal(proposal.isExecuted,false);
- assert.match(SCANNER_DISCLAIMER,/chưa phải giao dịch đã khớp/i);
+ assert.equal(SCANNER_DISCLAIMER,"Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.");
 });
 test('List 1 and ALL have independent daily and per-scan budgets with no duplicated coins',async t=>{
  const h=rig(t);

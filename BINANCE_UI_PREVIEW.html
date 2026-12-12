@@ -1206,7 +1206,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
  </div>
  <div class="small">Chỉ đăng tín hiệu M15 từ nến Binance công khai. Không cần kết nối API Futures, thêm mã vào Trade hay bật AUTO Trade. Khi bật cả hai danh sách, mã trong danh sách riêng được ưu tiên. Tắt ALL nếu chỉ muốn đăng mã đã chọn.</div>
 </div>
- <section class="squareMode"><h2>Nội dung cảnh báo trên mọi bài</h2><p id="squareDisclaimer">Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục. Chưa phải giao dịch đã khớp.</p></section>
+ <section class="squareMode"><h2>Nội dung cảnh báo trên mọi bài</h2><p id="squareDisclaimer">Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.</p></section>
  <section class="entryList"><div class="entryListHeader"><h2>Lịch sử bài đăng</h2><span id="squareHistoryStatus" role="status">Đang tải…</span></div>
  <div class="squareHistoryScroll"><table><thead><tr><th>Thời gian tín hiệu</th><th>Mã / chiều</th><th>Nhóm</th><th>Trạng thái</th><th>Bài đăng / lỗi</th></tr></thead><tbody id="squareHistoryRows"></tbody></table></div></section>
  </section>
@@ -2076,7 +2076,7 @@ for(const group of ['List','All']){
  $('square'+group+'Enabled').onchange=e=>{
   const enabled=e.target.checked;
   if(enabled&&!confirm('BẬT QUÉT VÀ ĐĂNG CÔNG KHAI '+(group==='List'?'LIST 1':'ALL')+
-   ' lên Binance Square? Đây là tín hiệu phân tích, CHƯA PHẢI LỆNH KHỚP, và sẽ gửi tối đa số bài đã cấu hình.')){
+   ' lên Binance Square? Đây là tín hiệu phân tích kỹ thuật và sẽ gửi tối đa số bài đã cấu hình.')){
    e.target.checked=false;return;
   }
   saveSquareScanner(group,enabled);

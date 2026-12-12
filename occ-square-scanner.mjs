@@ -9,7 +9,7 @@ const ROOT='https://fapi.binance.com';
 const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
 const maxAge=10*60*1000;
 const limitNumber=(x,min,max,name)=>{const n=Number(x);if(!Number.isFinite(n)||n<min||n>max)throw Error(name+' không hợp lệ');return n;};
-export const SCANNER_DISCLAIMER='Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục. Chưa phải giao dịch đã khớp.';
+export const SCANNER_DISCLAIMER='Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.';
 export const defaultScannerConfig=Object.freeze({
  enabled:false,symbols:[],maxDailyPosts:15,maxPerCycle:3,
  minQuoteVolumeUSDT:10000000,slPercent:0.8,tp1Percent:1.5,tp2Percent:3,tp3Percent:5
