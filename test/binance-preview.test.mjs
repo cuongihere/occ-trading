@@ -551,12 +551,12 @@ test('Trade sidebar preserves separate API, live quote and scoped Auto settings 
  assert.match(settings,/id="autoConfigSnapshot"/);
  assert.match(settings,/class="configPrimary"/);
  assert.match(settings,/class="configTargets"/);
- const tradeConfig=settings.slice(0,settings.indexOf('<div class="squareSettings"'));
+ const tradeConfig=settings;
  const tradeInputIds=[...tradeConfig.matchAll(/<label\b[^>]*>[\s\S]*?<(?:input|select)\b[^>]*\bid="([^"]+)"/g)].map(x=>x[1]);
  assert.deepEqual(tradeInputIds,['marginUSDT','leverage','side','entryMode','limitBasis','limitOffsetPct','limitWaitSeconds',
   'sl','mode','tp1','tp2','tp3','q1','q2','q3','reverseToggle','stepStopEnabled']);
- assert.match(settings,/id="squareEnabled"/);
- assert.match(settings,/id="squareSaveKey"/);
+ assert.doesNotMatch(settings,/id="squareSaveKey"/);
+ assert.match(html,/<section id="squarePanel"[\s\S]*?id="squareSaveKey"/);
  for(const id of ['entryMode','limitBasis','limitOffsetPct','limitWaitSeconds'])
   assert.match(settings,new RegExp('id="'+id+'"'));
  const position=html.slice(positionStart,html.indexOf('</section>',positionStart));

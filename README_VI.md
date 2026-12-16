@@ -1,5 +1,13 @@
 # OCC Trading — Một màn hình quản lý BTC và nhiều coin Futures (Windows)
 
+## Binance Square độc lập (12/12/2026)
+
+- Mở tab **Binance Square**, lưu Square OpenAPI key riêng, nhập các mã (BTC, ETH, XAU, 1000PEPE...), lưu danh sách và bật **Tự đăng danh sách** một lần. Sau đó chỉnh danh sách và lưu; không cần thêm mã vào Trade hay bật AUTO Trade. Tín hiệu chỉ đến từ nến M15 công khai mới xác nhận. Không đăng lại lịch sử.
+- Cài SL/TP tham khảo, giới hạn bài/ngày và bài/lần quét riêng trong tab. ALL là tùy chọn độc lập; tắt ALL nếu chỉ muốn đăng danh sách. Lịch sử bài đăng hiển thị kết quả, link và lỗi cần kiểm tra.
+- Mọi bài tín hiệu có cảnh báo: Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.
+- Bản này ngừng nối publisher với lệnh BTC thật; trạng thái BTC-on-fill cũ được tắt, không tự bật danh sách hoặc tự chuyển mã. Giữ `data/` để giữ khóa và lịch sử. Các mô tả BTC thật bên dưới là lịch sử tính năng trước thay đổi này.
+
+
 ## So sánh vào lệnh
 
 Mở tab **So sánh vào lệnh** để đối chiếu hai cách vào cùng mã, cùng chiều trong cùng nến M15. Cột vào sớm dùng giá giao dịch Binance đầu tiên thỏa điều kiện OCC trong nến. Cột M15 dùng giá đóng của nến khi bộ OCC đang chạy xác nhận giao cắt. Mỗi chiều được ghi tối đa một lần trong một nến, kể cả khi giá cắt qua lại nhiều lần.
@@ -201,7 +209,7 @@ Về API: Binance Square OpenAPI dùng `/image/presignedUrl`,
 - **List 2 ALL**: quét mọi Binance USD-M USDT Perpetual đang TRADING ngoài BTC và các coin đã thuộc List 1. List 1 được ưu tiên để tránh đăng trùng.
 - Mỗi nhóm có **checkbox bật/tắt quét và đăng**, giới hạn **bài/lần quét 1–3**, **bài/ngày 1–20**, và thanh khoản 24 giờ tối thiểu có thể điều chỉnh. Hạn mức không dùng chung với nhóm BTC.
 - Scanner tái sử dụng OCC SMMA8 H4/M15, chỉ phát hiện giao cắt mới khi nến M15 đóng, không phát lại tín hiệu cũ sau khi khởi động/mất dữ liệu, không gửi bất kỳ lệnh Futures nào.
-- Bài scanner dùng giá đóng M15 và SL/TP **tham khảo**, ghi rõ **“Đây là Tín hiệu phân tích kỹ thuật, chưa phải giao dịch đã khớp.”** Không trình bày đây là vị thế hay lệnh thật.
+- Bài scanner dùng giá đóng M15 và SL/TP **tham khảo**, ghi rõ **“Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.”** Không trình bày đây là vị thế hay lệnh thật.
 - Để tránh spam, mức giới hạn ứng dụng không thay thế hạn chế đăng bài/ảnh hoặc chính sách tài khoản Binance Square. Sự cố/timeout có thể làm trạng thái đăng không rõ; không tự đăng lại cùng tín hiệu.
 
 ## Quy tắc an toàn

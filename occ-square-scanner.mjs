@@ -1,6 +1,6 @@
 // Independent WATCHLIST and ALL public USD-M OCC signal scanners. Binance market data is read-only.
 // This module intentionally does NOT import the Futures execution transport.
-// Only BTCUSDT live trade executor elsewhere may send Binance orders.
+// Every symbol (including BTC) uses public candles independently of Trade.
 import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {OCCSignalEngine,M15} from './occ-signal-engine.mjs';
@@ -9,19 +9,19 @@ const ROOT='https://fapi.binance.com';
 const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{2,20}USDT$/.test(s);
 const maxAge=10*60*1000;
 const limitNumber=(x,min,max,name)=>{const n=Number(x);if(!Number.isFinite(n)||n<min||n>max)throw Error(name+' không hợp lệ');return n;};
-export const SCANNER_DISCLAIMER='Đây là Tín hiệu phân tích kỹ thuật, chưa phải giao dịch đã khớp.';
+export const SCANNER_DISCLAIMER='Đây là tín hiệu theo phân tích kỹ thuật - không phải lời khuyên đầu tư - nhớ đặt SL chuẩn để tránh trường hợp giá SW liên tục.';
 export const defaultScannerConfig=Object.freeze({
  enabled:false,symbols:[],maxDailyPosts:15,maxPerCycle:3,
  minQuoteVolumeUSDT:10000000,slPercent:0.8,tp1Percent:1.5,tp2Percent:3,tp3Percent:5
 });
 export function parseWatchlist(input){
- const raw=typeof input==='string'?input.split(','):Array.isArray(input)?input:null;
+ const raw=typeof input==='string'?input.split(/[,;\s]+/):Array.isArray(input)?input:null;
  if(!raw||raw.length>60)throw Error('Danh sách mã phải phân cách bằng dấu phẩy, tối đa 50 mã');
  const names=raw.map(x=>String(x).trim().toUpperCase()).filter(Boolean);
  if(names.length>50)throw Error('Danh sách chỉ nhận tối đa 50 mã');
  const normalized=names.map(x=>x.endsWith('USDT')?x:x+'USDT');
- if(normalized.some(x=>!validSymbol(x)||x==='BTCUSDT'))
-  throw Error('Danh sách phải gồm mã USDT Futures hợp lệ; BTCUSDT thuộc nhóm bài BTC riêng');
+ if(normalized.some(x=>!validSymbol(x)))
+  throw Error('Danh sách phải gồm mã USDT Futures hợp lệ');
  return [...new Set(normalized)];
 }
 function validateConfig(raw,scope){
@@ -94,7 +94,7 @@ export class OccSquareScanner{
   const c=validateConfig({...this.config,...patch},this.scope);
   if(c.enabled&&!this.publisher.keyExists())throw Error('Cần Square OpenAPI key riêng trước khi bật tự đăng');
   const changed=JSON.stringify(this.config.symbols)!==JSON.stringify(c.symbols);
-  this.config=c;if(changed){this.symbols=[];this.universeAt=0;this.engines.clear();}
+  this.config=c;if(changed){this.symbols=[];this.universeAt=0;this.engines.clear();this.lastBucket=null;}
   this.save();
   return this.status();
  }
@@ -105,6 +105,7 @@ export class OccSquareScanner{
    ['QUEUED','UPLOADING','PUBLISHING','REVIEW_REQUIRED','SENT'].includes(p.status)).length;
   return {scope:this.scope,config:this.config,running:Boolean(this.running),tracked:this.symbols.length,
    warmed:this.engines.size,scanned:this.scanned,lastScanAt:this.lastScanAt,
+   trackedSymbols:this.symbols.map(x=>x.symbol),unavailableSymbols:this.universeAt&&this.scope==='WATCHLIST'?this.config.symbols.filter(x=>!this.symbols.some(s=>s.symbol===x)):[],
    lastError:this.lastError,blockedUntil:this.blockedUntil,detected:this.lastCandidates,
    dailyUsed:used,dailyRemaining:Math.max(0,this.config.maxDailyPosts-used),
    squareKeyStored:this.publisher.keyExists(),
@@ -130,12 +131,12 @@ export class OccSquareScanner{
    throw Error('Không xác nhận được danh sách Binance USD-M Futures');
   const volumes=new Map(tickers.map(x=>[x.symbol,Number(x.quoteVolume)||0]));
   const wanted=new Set(this.config.symbols),excluded=this.excludeSymbols();
-  const symbols=info.symbols.filter(s=>s.status==='TRADING'&&s.contractType==='PERPETUAL'&&
-   s.quoteAsset==='USDT'&&s.marginAsset==='USDT'&&validSymbol(s.symbol)&&s.symbol!=='BTCUSDT'&&
+  const symbols=info.symbols.filter(s=>s.status==='TRADING'&&['PERPETUAL','TRADIFI_PERPETUAL'].includes(s.contractType)&&
+   s.quoteAsset==='USDT'&&s.marginAsset==='USDT'&&validSymbol(s.symbol)&&
    !excluded.has(s.symbol)&&(this.scope==='ALL'||wanted.has(s.symbol)))
    .map(s=>({symbol:s.symbol,volume:volumes.get(s.symbol)||0}))
    .sort((a,b)=>b.volume-a.volume);
-  if(!symbols.length)throw Error('Không có hợp đồng USD-M USDT Perpetual hợp lệ trong nhóm '+this.scope);
+  if(!symbols.length){this.symbols=[];this.universeAt=this.clock();throw Error('Không có hợp đồng USD-M USDT Perpetual hợp lệ trong nhóm '+this.scope);}
   this.symbols=symbols;this.universeAt=this.clock();
   const set=new Set(symbols.map(s=>s.symbol));
   for(const key of this.engines.keys())if(!set.has(key))this.engines.delete(key);
@@ -224,8 +225,8 @@ export class OccSquareScanner{
       if(this.clock()-s.at>maxAge)continue;
       const result=await this.publisher.onSignal(s,this.scope);
       const row=this.recentSignals.find(x=>x.key===s.key);
-      if(row)row.publishStatus=result.status||result.error||'SKIPPED';
-      this.lastPostResult={symbol:s.symbol,at:this.clock(),status:result.status||'REVIEW_REQUIRED'};
+      if(row){row.publishStatus=result.status||(result.duplicate?'DUPLICATE':result.error||'SKIPPED');row.url=result.url||null;}
+      this.lastPostResult={symbol:s.symbol,at:this.clock(),status:result.status||(result.duplicate?'DUPLICATE':'SKIPPED')};
       if(result.status==='SENT'||result.status==='REVIEW_REQUIRED')slots--;
      }
     }

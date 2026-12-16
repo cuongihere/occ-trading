@@ -59,7 +59,9 @@ const square=new SquarePublisher({dataDir:dir,fetchKlines:async({symbol='BTCUSDT
  if(!Array.isArray(data)||data.length<24)throw Error('Binance candle history incomplete');
  return data;
 }});
-browserFutures.setSquarePublisher(square);
+// Square is a public-data publisher only; never attach it to the Trade executor.
+// Turn off legacy BTC-on-fill publishing while preserving post history and the Square key.
+if(square.enabled)square.toggle(false);
 const watchlistScanner=new OccSquareScanner({dataDir:dir,publisher:square,scope:'WATCHLIST'});
 const allScanner=new OccSquareScanner({dataDir:dir,publisher:square,scope:'ALL',
  excludeSymbols:()=>new Set(watchlistScanner.config.enabled?watchlistScanner.config.symbols:[])});
@@ -326,10 +328,10 @@ async function handleRequest(req,res){
    else if(req.url==='/control/live/square/key'){square.connect(p.key);}
    else if(req.url==='/control/live/square/btc-limit'){square.setBtcLimit(p.maxDailyPosts);}
    else if(req.url==='/control/live/square/watchlist/config'){
-    const before=watchlistScanner.config.enabled;
+    const before=watchlistScanner.config.enabled,oldList=JSON.stringify(watchlistScanner.config.symbols);
     const result=watchlistScanner.configure(p);
     allScanner.universeAt=0; // List 1 has priority; avoid cross-group duplicate posts.
-    if(!before&&result.config.enabled)watchlistScanner.tick({force:true})
+    if(result.config.enabled&&(!before||oldList!==JSON.stringify(result.config.symbols)))watchlistScanner.tick({force:true})
      .catch(e=>console.error('Square List 1 Scanner:',e.message));
     return res.end(JSON.stringify(result));
    }
@@ -340,7 +342,10 @@ async function handleRequest(req,res){
      .catch(e=>console.error('Square ALL Scanner:',e.message));
     return res.end(JSON.stringify(result));
    }
-   else if(req.url==='/control/live/square/on'){square.toggle(p.enabled);}
+   else if(req.url==='/control/live/square/on'){
+    if(p.enabled!==false)throw Error('Đăng theo lệnh Trade đã ngừng; dùng danh sách trong tab Binance Square');
+    square.toggle(false);
+   }
    else if(req.url==='/control/live/square/forget'){
     square.forget();watchlistScanner.configure({enabled:false});allScanner.configure({enabled:false});
    }
@@ -467,8 +472,8 @@ if(req.url==='/api/binance/live-status'){res.setHeader('Content-Type','applicati
   res.setHeader('Content-Type','application/json;charset=utf-8');
   return res.end(JSON.stringify({watchlist:watchlistScanner.status(),all:allScanner.status()}));
  }
- if(req.url==='/api/square/latest-chart.png'){
-  const image=square.latestImage();
+ if(req.url==='/api/square/latest-chart.png'||req.url==='/api/square/latest-signal-chart.png'){
+  const image=square.latestImage({signal:req.url==='/api/square/latest-signal-chart.png'});
   if(!image){res.writeHead(404);return res.end('No Binance Square chart has been prepared');}
   res.setHeader('Content-Type','image/png');return res.end(image);
  }
