@@ -65,7 +65,9 @@ test('Unified Futures keeps isolated execution and packages read-only Square sca
  assert.match(server,/\/control\/live\/square\/all\/config/);
  assert.match(server,/\/control\/unified\//);
  assert.match(transport,/OCC_UNIFIED_SYMBOL_EXECUTOR/);
- for(const id of ['squareEnabled','squareBtcDaily','squareListEnabled','squareListSymbols',
+ assert.doesNotMatch(server,/browserFutures\.setSquarePublisher\s*\(/);
+ assert.doesNotMatch(ui,/id="(?:squareEnabled|squareBtcDaily)"/);
+ for(const id of ['squareTab','squarePanel','squareKey','squareHistoryRows','squareListEnabled','squareListSymbols',
   'squareListPerCycle','squareListDaily','squareAllEnabled','squareAllPerCycle','squareAllDaily'])
   assert.match(ui,new RegExp('id="'+id+'"'));
  const square=read('square-publisher.mjs');
