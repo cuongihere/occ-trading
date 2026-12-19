@@ -1047,7 +1047,8 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
    <span>Đảo chiều theo OCC <strong id="reverseState">OFF</strong></span>
    <small>OFF: giữ đến SL/TP</small>
   </label>
-  <label class="stepStopOption"><input id="stepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL về giá vào. TP2 khớp đủ → SL về giá TP1.</small></span></label>
+  <label class="stepStopOption"><input id="stepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL về giá TP1.</small></span></label>
+  <label>Khoảng đệm SL sau TP1 (%)<input id="stepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới entry, SHORT trên entry. SL chỉ siết thêm.</small></label>
   <div id="sizingAlert" class="sizingAlert unavailable" role="status" aria-live="polite">Đang kiểm tra khối lượng TP1/TP2/TP3 theo Binance…</div>
   <div class="settingActions"><div class="row"><button id="save" class="primary">Lưu cấu hình</button>
 <button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button></div>
@@ -1256,7 +1257,8 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   <label>Mốc LIMIT<select id="coinLimitBasis"><option value="OCC_CROSS">Giá giao cắt</option><option value="M15_CLOSE">Giá đóng nến</option><option value="OCC_TRIGGER">Giá kích hoạt</option></select></label>
   <label>Lệch LIMIT (%)<input id="coinLimitOffset" type="number" step="any"></label>
   <label>Chờ LIMIT (s)<input id="coinLimitWait" type="number" step="1"></label>
-  <label class="stepStopOption"><input id="coinStepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL về giá vào. TP2 khớp đủ → SL về giá TP1.</small></span></label>
+  <label class="stepStopOption"><input id="coinStepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL về giá TP1.</small></span></label>
+  <label>Khoảng đệm SL sau TP1 (%)<input id="coinStepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới entry, SHORT trên entry. SL chỉ siết thêm.</small></label>
  </div>
  <p class="small">Cùng logic OCC BTC; mỗi mã có ký quỹ, leverage, SL/TP và checkpoint riêng. Không sửa khi vị thế/lệnh chưa đối soát.</p>
  <div id="coinSettingsMsg" class="small" style="color:#fac99a"></div>
@@ -1358,12 +1360,12 @@ const val=id=>$(id).value.trim()===''?NaN:Number($(id).value);
 function config(){return {side:$('side').value,marginUSDT:val('marginUSDT'),leverage:val('leverage'),
  slPercent:val('sl'),tpMode:$('mode').value,tp1Val:val('tp1'),tp2Val:val('tp2'),
  tp3Val:val('tp3'),tp1Qty:val('q1'),tp2Qty:val('q2'),reverseOnSignal:$('reverseToggle').checked,
- stepStopEnabled:$('stepStopEnabled').checked,
+ stepStopEnabled:$('stepStopEnabled').checked,stepStopBufferPct:$('stepStopBufferPct').value.trim().replace(',','.'),
  entryMode:$('entryMode').value,limitBasis:$('limitBasis').value,
  limitOffsetPct:val('limitOffsetPct'),limitWaitSeconds:val('limitWaitSeconds')};}
 function applyConfig(c){
  for(const [id,value] of Object.entries({side:c.side,marginUSDT:c.marginUSDT,leverage:c.leverage,
- sl:c.slPercent,mode:c.tpMode,tp1:c.tp1Val,tp2:c.tp2Val,tp3:c.tp3Val,q1:c.tp1Qty,q2:c.tp2Qty,
+ stepStopBufferPct:c.stepStopBufferPct??0,sl:c.slPercent,mode:c.tpMode,tp1:c.tp1Val,tp2:c.tp2Val,tp3:c.tp3Val,q1:c.tp1Qty,q2:c.tp2Qty,
  entryMode:c.entryMode??'MARKET',limitBasis:c.limitBasis??'OCC_CROSS',
  limitOffsetPct:c.limitOffsetPct??.05,limitWaitSeconds:c.limitWaitSeconds??90}))
    if($(id))$(id).value=value??'';
@@ -1437,7 +1439,7 @@ async function saveConfig(force=false){
  try{await request('config',config());$('settingStatus').textContent='Đã lưu vào máy ✓';return true;}
  catch(e){$('settingStatus').textContent='Chưa lưu: '+e.message;return false;}
 }
-for(const id of [...numbers,'side','mode','entryMode','limitBasis','stepStopEnabled']){
+for(const id of [...numbers,'side','mode','entryMode','limitBasis','stepStopEnabled','stepStopBufferPct']){
  $(id).addEventListener('input',()=>{
   editingUntil=Date.now()+1500;updateLimitPriceControls();quantities();scheduleSizingValidation();
   $('settingStatus').textContent='Đang sửa…';
@@ -2412,7 +2414,7 @@ const unifiedUI=(()=>{
    coinQty1:'tp1Qty',coinQty2:'tp2Qty',coinReverse:'reverseOnSignal',
    coinLimitBasis:'limitBasis',coinLimitOffset:'limitOffsetPct',coinLimitWait:'limitWaitSeconds'};
   for(const [id,key] of Object.entries(map))el(id).value=String(cfg[key]);
-  el('coinStepStopEnabled').checked=cfg.stepStopEnabled===true;
+  el('coinStepStopEnabled').checked=cfg.stepStopEnabled===true;el('coinStepStopBufferPct').value=String(cfg.stepStopBufferPct??0);
  }
  function readCoinConfig(){
   return {marginUSDT:Number(el('coinMargin').value),
@@ -2421,7 +2423,7 @@ const unifiedUI=(()=>{
    tpMode:el('coinTpMode').value,tp1Val:Number(el('coinTp1').value),
    tp2Val:Number(el('coinTp2').value),tp3Val:Number(el('coinTp3').value),
    tp1Qty:Number(el('coinQty1').value),tp2Qty:Number(el('coinQty2').value),
-   reverseOnSignal:el('coinReverse').value==='true',stepStopEnabled:el('coinStepStopEnabled').checked,
+   reverseOnSignal:el('coinReverse').value==='true',stepStopEnabled:el('coinStepStopEnabled').checked,stepStopBufferPct:el('coinStepStopBufferPct').value.trim().replace(',','.'),
    limitBasis:el('coinLimitBasis').value,
    limitOffsetPct:Number(el('coinLimitOffset').value),
    limitWaitSeconds:Number(el('coinLimitWait').value)};

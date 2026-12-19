@@ -5,7 +5,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
 import {protectionRequests} from './futures-protection-plan.mjs';
-import {liveTargets} from './futures-sizing.mjs';
+import {liveTargets,bufferedEntryStop} from './futures-sizing.mjs';
 import {syncAdoptedExits,cleanupAdoptedExits} from './futures-adopt-exits.mjs';
 
 const id=x=>(typeof x==='string'||Number.isSafeInteger(x))&&/^[0-9]+$/.test(String(x));
@@ -247,7 +247,7 @@ async function rebaseTransfer(s,record,account,assertCurrent){
   next.adoption.settledTargets=[...settled];
   if(next.adoption.settings.stepStopEnabled&&settled.has('TP1')){
    const levels=liveTargets(entry.entryPrice,entry.side,next.adoption.settings);
-   next.adoption.stopPrice=settled.has('TP2')?levels.tp1:entry.entryPrice;
+   next.adoption.stopPrice=settled.has('TP2')?levels.tp1:bufferedEntryStop(entry.entryPrice,entry.side,next.adoption.settings.stepStopBufferPct??0);
   }
  }
  record.entry=next;record.state={};record.market=null;record.receipts=[];
