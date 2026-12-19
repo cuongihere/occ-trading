@@ -247,7 +247,7 @@ async function rebaseTransfer(s,record,account,assertCurrent){
   next.adoption.settledTargets=[...settled];
   if(next.adoption.settings.stepStopEnabled&&settled.has('TP1')){
    const levels=liveTargets(entry.entryPrice,entry.side,next.adoption.settings);
-   next.adoption.stopPrice=settled.has('TP2')?levels.tp1:bufferedEntryStop(entry.entryPrice,entry.side,next.adoption.settings.stepStopBufferPct??0);
+   next.adoption.stopPrice=bufferedEntryStop(settled.has('TP2')?levels.tp1:entry.entryPrice,entry.side,next.adoption.settings.stepStopBufferPct??0);
   }
  }
  record.entry=next;record.state={};record.market=null;record.receipts=[];

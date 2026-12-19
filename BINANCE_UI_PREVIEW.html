@@ -1047,8 +1047,8 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
    <span>Đảo chiều theo OCC <strong id="reverseState">OFF</strong></span>
    <small>OFF: giữ đến SL/TP</small>
   </label>
-  <label class="stepStopOption"><input id="stepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL về giá TP1.</small></span></label>
-  <label>Khoảng đệm SL sau TP1 (%)<input id="stepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới entry, SHORT trên entry. SL chỉ siết thêm.</small></label>
+  <label class="stepStopOption"><input id="stepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL cách TP1 theo cùng khoảng đệm.</small></span></label>
+  <label>Khoảng đệm mỗi lần đẩy SL (%)<input id="stepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới mốc đẩy SL, SHORT trên mốc đẩy SL. SL chỉ siết thêm.</small></label>
   <div id="sizingAlert" class="sizingAlert unavailable" role="status" aria-live="polite">Đang kiểm tra khối lượng TP1/TP2/TP3 theo Binance…</div>
   <div class="settingActions"><div class="row"><button id="save" class="primary">Lưu cấu hình</button>
 <button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button></div>
@@ -1257,8 +1257,8 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   <label>Mốc LIMIT<select id="coinLimitBasis"><option value="OCC_CROSS">Giá giao cắt</option><option value="M15_CLOSE">Giá đóng nến</option><option value="OCC_TRIGGER">Giá kích hoạt</option></select></label>
   <label>Lệch LIMIT (%)<input id="coinLimitOffset" type="number" step="any"></label>
   <label>Chờ LIMIT (s)<input id="coinLimitWait" type="number" step="1"></label>
-  <label class="stepStopOption"><input id="coinStepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL về giá TP1.</small></span></label>
-  <label>Khoảng đệm SL sau TP1 (%)<input id="coinStepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới entry, SHORT trên entry. SL chỉ siết thêm.</small></label>
+  <label class="stepStopOption"><input id="coinStepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL cách TP1 theo cùng khoảng đệm.</small></span></label>
+  <label>Khoảng đệm mỗi lần đẩy SL (%)<input id="coinStepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới mốc đẩy SL, SHORT trên mốc đẩy SL. SL chỉ siết thêm.</small></label>
  </div>
  <p class="small">Cùng logic OCC BTC; mỗi mã có ký quỹ, leverage, SL/TP và checkpoint riêng. Không sửa khi vị thế/lệnh chưa đối soát.</p>
  <div id="coinSettingsMsg" class="small" style="color:#fac99a"></div>

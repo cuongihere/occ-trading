@@ -146,7 +146,7 @@ export async function verifyOfflineTakeProfits(s,openIds){
   used.add(child);
  }
 }
-async function milestone(s,owned,view){
+async function milestone(s,owned,view,bufferPct=s.config.stepStopBufferPct??0){
  const carried=owned.e.adoption?.settledTargets||[];
  const fills=new Set(carried),used=new Set(),byRole=new Map();
  let filledQty=0;
@@ -166,7 +166,7 @@ async function milestone(s,owned,view){
  if(Math.abs(Number(owned.e.qty)-filledQty-view.qty)>Number(step)*1e-6)return null;
  const stage=fills.has('TP2')?2:1;
  const originalTP1=byRole.get('TP1')?.triggerPrice??(carried.includes('TP1')?liveTargets(owned.e.entryPrice,owned.e.side,owned.e.adoption.settings).tp1:null);
- const target=stage===1?bufferedEntryStop(owned.e.entryPrice,owned.e.side,s.config.stepStopBufferPct??0):Number(originalTP1);
+ const target=bufferedEntryStop(stage===1?owned.e.entryPrice:originalTP1,owned.e.side,bufferPct);
  const tick=s.filters?.tickSize;
  requireProof(positive(tick),'thiếu bước giá');
  const triggerPrice=roundTick(target,tick,owned.e.side==='LONG'?'down':'up');
@@ -303,7 +303,7 @@ async function settle(s,p,owned,retryConfirmedCancel){
   'SL mới chưa được xác minh đang hoạt động');
  if(p.phase!=='CANCELLING'||view.open.has('SL')&&canRetryCancel(s,p,p.oldStop.id,retryConfirmedCancel)){
   requireProof(view.open.has('SL')&&view.qty<=c.qty,'SL cũ hoặc khối lượng vừa thay đổi');
-  const proof=await milestone(s,owned,view);
+  const proof=await milestone(s,owned,view,p.bufferPct??0);
   const target=c.step===1?roundTick(bufferedEntryStop(owned.e.entryPrice,owned.e.side,p.bufferPct??0),s.filters.tickSize,owned.e.side==='LONG'?'down':'up'):
    proof?.triggerPrice;
   requireProof(proof?.stage>=c.step&&equal(target,c.triggerPrice),'bằng chứng chốt TP đã thay đổi');
