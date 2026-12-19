@@ -208,7 +208,7 @@ export class BrowserFutures{
  }
  sizingPreview(input,price){
   if(!this.api||!this.filters)return {status:'unavailable',message:'Kết nối Binance API để xác nhận bước khối lượng BTCUSDT.'};
-  return previewLiveSizing({stepStopEnabled:this.config.stepStopEnabled,...input},this.filters,price,this.account?.availableUSDT);
+  return previewLiveSizing({stepStopEnabled:this.config.stepStopEnabled,stepStopBufferPct:this.config.stepStopBufferPct??0,...input},this.filters,price,this.account?.availableUSDT);
  }
  setReverseOnSignal(enabled){
   if(typeof enabled!=='boolean')throw Error('Công tắc đảo chiều phải là ON hoặc OFF');
@@ -223,7 +223,7 @@ export class BrowserFutures{
  }
  saveConfig(input){
   if(this.armed||this.busy||this.activeProtection||this.previousProtection||this.pendingLimit)throw Error('Tắt Auto và xử lý hết LIMIT/vị thế Futures trước khi sửa cấu hình');
-  this.config=validateLiveConfig({stepStopEnabled:this.config.stepStopEnabled,...input});
+  this.config=validateLiveConfig({stepStopEnabled:this.config.stepStopEnabled,stepStopBufferPct:this.config.stepStopBufferPct??0,...input});
   mkdirSync(this.dir,{recursive:true});
   const temp=this.path+'.tmp';writeFileSync(temp,JSON.stringify(this.config,null,2),{mode:0o600});renameSync(temp,this.path);
   return this.config;

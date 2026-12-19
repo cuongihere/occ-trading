@@ -4,7 +4,7 @@ import {isSameEntryRef,verifyAdoptedExposure,custodyAccount,onlyWatchedEntriesRe
 import {existsSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {ProtectionCheckpoint} from './futures-protection-checkpoint.mjs';
 import {recordedProtectionLeg} from './futures-managed-stop.mjs';
-import {liveTargets,roundTick} from './futures-sizing.mjs';
+import {liveTargets,roundTick,bufferedEntryStop} from './futures-sizing.mjs';
 
 const active=new Set(['NEW','ACCEPTED','PENDING_NEW']);
 const terminal=new Set(['CANCELED','EXPIRED','REJECTED','FINISHED']);
@@ -146,7 +146,7 @@ export async function verifyOfflineTakeProfits(s,openIds){
   used.add(child);
  }
 }
-async function milestone(s,owned,view){
+async function milestone(s,owned,view,bufferPct=s.config.stepStopBufferPct??0){
  const carried=owned.e.adoption?.settledTargets||[];
  const fills=new Set(carried),used=new Set(),byRole=new Map();
  let filledQty=0;
@@ -166,7 +166,7 @@ async function milestone(s,owned,view){
  if(Math.abs(Number(owned.e.qty)-filledQty-view.qty)>Number(step)*1e-6)return null;
  const stage=fills.has('TP2')?2:1;
  const originalTP1=byRole.get('TP1')?.triggerPrice??(carried.includes('TP1')?liveTargets(owned.e.entryPrice,owned.e.side,owned.e.adoption.settings).tp1:null);
- const target=stage===1?Number(owned.e.entryPrice):Number(originalTP1);
+ const target=bufferedEntryStop(stage===1?owned.e.entryPrice:originalTP1,owned.e.side,bufferPct);
  const tick=s.filters?.tickSize;
  requireProof(positive(tick),'thiếu bước giá');
  const triggerPrice=roundTick(target,tick,owned.e.side==='LONG'?'down':'up');
@@ -303,8 +303,8 @@ async function settle(s,p,owned,retryConfirmedCancel){
   'SL mới chưa được xác minh đang hoạt động');
  if(p.phase!=='CANCELLING'||view.open.has('SL')&&canRetryCancel(s,p,p.oldStop.id,retryConfirmedCancel)){
   requireProof(view.open.has('SL')&&view.qty<=c.qty,'SL cũ hoặc khối lượng vừa thay đổi');
-  const proof=await milestone(s,owned,view);
-  const target=c.step===1?roundTick(Number(owned.e.entryPrice),s.filters.tickSize,owned.e.side==='LONG'?'down':'up'):
+  const proof=await milestone(s,owned,view,p.bufferPct??0);
+  const target=c.step===1?roundTick(bufferedEntryStop(owned.e.entryPrice,owned.e.side,p.bufferPct??0),s.filters.tickSize,owned.e.side==='LONG'?'down':'up'):
    proof?.triggerPrice;
   requireProof(proof?.stage>=c.step&&equal(target,c.triggerPrice),'bằng chứng chốt TP đã thay đổi');
   await verifiedEntry(s,owned.e);
@@ -358,7 +358,7 @@ export async function advanceStepStop(s,{recoverOnly=false,retryConfirmedCancel=
     !improves(e.side,proof.triggerPrice,view.price))return false;
  await verifiedEntry(s,e);
  const p={version:1,symbol:s.symbol,phase:'SUBMITTING',entryClientId:e.clientPrefix,entryOrderId:e.orderId,
-  side:e.side,oldStop:{...cp.stop},candidate:{role:'SL',id:null,clientId:stepClientId(e,proof.stage),
+  side:e.side,bufferPct:s.config.stepStopBufferPct??0,oldStop:{...cp.stop},candidate:{role:'SL',id:null,clientId:stepClientId(e,proof.stage),
    type:'STOP_MARKET',triggerPrice:proof.triggerPrice,qty:view.qty,reduceOnly:true,step:proof.stage}};
  const final=await freshView(s,owned);
  requireProof(equal(final.qty,view.qty)&&final.open.has('SL')&&improves(e.side,proof.triggerPrice,final.price)&&

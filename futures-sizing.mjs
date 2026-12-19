@@ -1,10 +1,14 @@
 // BTCUSDT live sizing and exchange-price quantization, independent of API.
 const finite=(v,name)=>{const n=Number(v);if(!Number.isFinite(n))throw Error('Invalid '+name);return n;};
 export const defaultLiveConfig=Object.freeze({side:'BOTH',marginUSDT:20,leverage:5,
- slPercent:1,tpMode:'Percent',tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false,stepStopEnabled:false,
+ slPercent:1,tpMode:'Percent',tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false,stepStopEnabled:false,stepStopBufferPct:0,
  entryMode:'MARKET',limitBasis:'OCC_CROSS',limitOffsetPct:0.05,limitWaitSeconds:90});
 export function validateLiveConfig(value){
  const c={...defaultLiveConfig,...value};
+ const rawBuffer=String(c.stepStopBufferPct).trim().replace(',','.');
+ if(rawBuffer==='')throw Error('Khoảng đệm SL không được để trống');
+ c.stepStopBufferPct=finite(rawBuffer,'stepStopBufferPct');
+ if(c.stepStopBufferPct<0||c.stepStopBufferPct>=100)throw Error('Khoảng đệm SL phải từ 0 đến dưới 100%');
  if(typeof c.reverseOnSignal!=='boolean')throw Error('Invalid OCC reversal toggle');
  if(typeof c.stepStopEnabled!=='boolean')throw Error('Dời SL theo TP phải là ON hoặc OFF');
  if(!['BOTH','LONG','SHORT'].includes(c.side)||!['Percent','Points'].includes(c.tpMode)||
@@ -111,4 +115,10 @@ export function previewLiveSizing(settings,filters,price,availableUSDT){
  return {status:'valid',price:p,minQty,step,minimumMarginUSDT,
   quantityBTC:plan.qty,legsBTC:plan.legs,
   message:'Đủ khối lượng dự kiến: '+plan.qty+' BTC (TP1 '+plan.legs[0]+', TP2 '+plan.legs[1]+', TP3 '+plan.legs[2]+'). Kiểm tra lại tại thời điểm đặt lệnh.'};
+}
+
+export function bufferedEntryStop(entry,side,buffer=0){
+ const pct=Number(String(buffer).trim().replace(',','.'));
+ if(!Number.isFinite(pct)||pct<0||pct>=100)throw Error('Khoảng đệm SL không hợp lệ');
+ return Number(entry)*(1+(side==='LONG'?-1:1)*pct/100);
 }
