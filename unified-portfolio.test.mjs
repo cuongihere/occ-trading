@@ -190,3 +190,23 @@ test('TradFi USDT perpetuals can be added without arming or sending orders',asyn
   assert.equal(p.get(symbol).api,null);
  }
 });
+
+test('Full per-symbol form accepts and persists comma SL buffer without changing other symbols',async t=>{
+ const {p,btc,dir}=fixture(t);
+ await p.add('ETHUSDT');await p.add('SOLUSDT');
+ const eth=p.get('ETHUSDT');
+ p.configure('ETHUSDT',{...eth.config,marginUSDT:250,slPercent:.8,tp1Val:1.5,tp2Val:3,tp3Val:5,stepStopEnabled:true,stepStopBufferPct:'0,2'});
+ assert.equal(eth.config.stepStopBufferPct,.2);
+ assert.equal(eth.config.slPercent,.8);
+ assert.equal(eth.config.stepStopEnabled,true);
+ assert.equal(btc.config.stepStopBufferPct,0);
+ assert.equal(p.get('SOLUSDT').config.stepStopBufferPct,0);
+ p.configure('ETHUSDT',{leverage:7});
+ assert.equal(eth.config.stepStopBufferPct,.2);
+ const reload=new BrowserFutures({dataDir:dir,symbol:'ETHUSDT',credentialVault:vault()});
+ assert.equal(reload.config.stepStopBufferPct,.2);
+ for(const stepStopBufferPct of ['',-1,100,'abc'])
+  assert.throws(()=>p.configure('ETHUSDT',{stepStopBufferPct}));
+ assert.throws(()=>p.configure('ETHUSDT',{unknownSetting:1}),/trường/);
+ assert.equal(eth.config.stepStopBufferPct,.2);
+});
