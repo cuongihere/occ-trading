@@ -331,7 +331,7 @@ export class UnifiedPortfolio{
   const s=this.get(symbol);
   if(!s||symbol==='BTCUSDT')throw Error('Sử dụng cài đặt BTC gốc cho BTCUSDT');
   const allowed=['side','marginUSDT','leverage','slPercent','tpMode','tp1Val',
-   'tp2Val','tp3Val','tp1Qty','tp2Qty','reverseOnSignal','stepStopEnabled','entryMode','limitBasis',
+   'tp2Val','tp3Val','tp1Qty','tp2Qty','reverseOnSignal','stepStopEnabled','stepStopBufferPct','entryMode','limitBasis',
    'limitOffsetPct','limitWaitSeconds'];
   if(!config||typeof config!=='object'||Object.keys(config).some(k=>!allowed.includes(k)))
    throw Error('Cấu hình coin có trường không hợp lệ');
