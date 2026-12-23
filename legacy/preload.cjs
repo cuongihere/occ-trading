@@ -10,3 +10,11 @@ globalThis.fetch=f;globalThis.Headers=f.Headers;globalThis.Request=f.Request;glo
 globalThis.WebSocket=require('ws');
 globalThis.structuredClone=x=>require('v8').deserialize(require('v8').serialize(x));
 if(!AbortSignal.timeout)AbortSignal.timeout=ms=>{const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);t.unref();return c.signal;};
+const http=require('http'),createServer=http.createServer;
+http.createServer=function(...args){
+ const server=createServer.apply(this,args),sockets=new Set();
+ server.on('connection',socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));});
+ server.closeAllConnections=()=>{for(const socket of sockets)socket.destroy();};
+ return server;
+};
+syncBuiltinESMExports();

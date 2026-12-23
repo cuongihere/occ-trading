@@ -22,6 +22,7 @@ jobs:
         run: |
           ditto -x -k dist/OCC_Intel_HighSierra.zip "$RUNNER_TEMP/OCC legacy"
           node .github/scripts/macos-smoke.mjs "$RUNNER_TEMP/OCC legacy/OCC.app/Contents/Resources/app"
+          node .github/scripts/legacy-bundle-smoke.mjs "$RUNNER_TEMP/OCC legacy/OCC.app"
       - uses: actions/upload-artifact@v4
         with:
           name: OCC_Intel_HighSierra_candidate
