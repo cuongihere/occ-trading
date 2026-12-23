@@ -1,0 +1,29 @@
+name: Build macOS Intel legacy candidate
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  legacy:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: bash BUILD_MACOS_LEGACY.sh
+      - name: Exercise packaged legacy runtime
+        run: |
+          ditto -x -k dist/OCC_Intel_HighSierra.zip "$RUNNER_TEMP/OCC legacy"
+          node .github/scripts/macos-smoke.mjs "$RUNNER_TEMP/OCC legacy/OCC.app/Contents/Resources/app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OCC_Intel_HighSierra_candidate
+          path: dist/OCC_Intel_HighSierra.zip
+          if-no-files-found: error
