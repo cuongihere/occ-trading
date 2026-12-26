@@ -2291,7 +2291,8 @@ const unifiedUI=(()=>{
    btn.onclick=()=>choose(row.symbol);
    const card=document.createElement('div');card.className='watchCard'+(selected===row.symbol?' selected':'');
    const market=document.createElement('div');market.className='watchMarket'+(row.market?.ready?' ready':'');
-   market.textContent=row.market?.ready?'● WebSocket sẵn sàng':'● '+(row.market?.state==='connecting'?'Đang đồng bộ nến':'Chờ dữ liệu trực tiếp');
+   market.title=row.market?.message||'';
+   market.textContent=row.market?.ready?'● WebSocket sẵn sàng':'● '+(row.market?.state==='connecting'?'Đang đồng bộ nến':row.market?.state==='waiting'?'Chờ giao dịch/nến mới':'Chờ dữ liệu trực tiếp');
    const actions=document.createElement('div');actions.className='watchCardActions';
    const settings=document.createElement('button');settings.type='button';settings.className='minor watchSettings';settings.textContent='Settings';settings.title='Cài đặt lệnh '+row.symbol;
    settings.onclick=()=>{choose(row.symbol);el('openCoinSettings').click();};

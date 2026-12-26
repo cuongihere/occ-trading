@@ -26,9 +26,25 @@ export class BinanceFeed {
     this.lastTradeId = -1; this.lastClosed = 0; this.manual = true;
     this.failures = 0; this.clock = callbacks.clock || (() => Date.now());
   }
-  status(state, message) { this.state = state; this.cb.onStatus?.({symbol:this.symbol,state, message}); }
+  status(state, message) { this.state = state; this.message=message; this.cb.onStatus?.({symbol:this.symbol,state, message}); }
   now() { return Math.round(this.clock() + this.offset); }
   healthy() { return this.state === 'live' && this.now() - this.lastTradeTime <= 10000 && this.clock() - this.lastReceive <= 10000 && this.now() - this.lastMarketTime <= 10000; }
+  checkFreshness() {
+    const elapsed=this.clock()-this.liveWatchStarted;
+    // No missing timestamp is treated as an epoch-old event just after warmup.
+    if(!Number.isFinite(elapsed)||elapsed<=10000)return;
+    if(!this.lastReceive||this.clock()-this.lastReceive>10000){
+      this.reconnect('WebSocket không nhận dữ liệu mới quá 10 giây.');
+      return;
+    }
+    // A quiet trade stream is not a dead socket. Keep listening to mark/klines,
+    // but keep the existing fresh-trade execution gate closed.
+    if(this.now()-this.lastTradeTime>10000||!this.lastTradeTime){
+      if(this.state!=='waiting')this.status('waiting','Kết nối còn hoạt động; chờ giao dịch mới. Tạm dừng lệnh mới.');
+    }else if(this.now()-this.lastMarketTime>10000||!this.lastMarketTime){
+      if(this.state!=='waiting')this.status('waiting','Kết nối còn hoạt động; chờ cập nhật nến M15. Tạm dừng lệnh mới.');
+    }
+  }
   liveChartCandle(now) {
     const bar=this.partialM15;
     return this.healthy()&&bar&&bar.time<=now&&now<=bar.closeTime&&now-this.partialEventAt<=10000?bar:null;
@@ -100,10 +116,8 @@ export class BinanceFeed {
       booting = false; clearTimeout(this.bootTimeout);
       ws.onerror = () => this.reconnect('Lỗi kết nối Binance Futures.');
       ws.onclose = () => { if(gen === this.generation) this.reconnect('Mất kết nối Binance Futures.'); };
-      this.watch = setInterval(() => {
-        if (this.now()-this.lastTradeTime>10000 || this.clock()-this.lastReceive>10000 || this.now()-this.lastMarketTime>10000)
-          this.reconnect('Giá/nến quá hạn trên 10 giây.');
-      },1000);
+      this.liveWatchStarted=this.clock();
+      this.watch=setInterval(()=>this.checkFreshness(),1000);
     } catch (e) {
       if(gen !== this.generation) return;
       this.clear(); this.status('blocked', `${e.message} Không có giá giả, không mở lệnh.`);
