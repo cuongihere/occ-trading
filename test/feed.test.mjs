@@ -218,3 +218,26 @@ test('One-second chart uses exchange trade time and all prices, including within
  ]});
  assert.deepEqual(feed.secondCandles.read(start+1803,0),{earliestTime:null,candles:[]});
 });
+
+test('Warmup grants a full observation window instead of reconnecting after one second',()=>{
+ const {feed,advance}=fixture('POPCATUSDT');const retries=[];
+ feed.liveWatchStarted=BASE;feed.lastReceive=0;feed.lastTradeTime=0;feed.lastMarketTime=0;
+ feed.reconnect=reason=>retries.push(reason);
+ advance(1000);feed.checkFreshness();assert.equal(retries.length,0);
+ advance(9000);feed.checkFreshness();assert.equal(retries.length,0);
+ advance(1);feed.checkFreshness();assert.equal(retries.length,1);
+ assert.match(retries[0],/WebSocket/);assert.equal(feed.healthy(),false);
+});
+test('Quiet symbols retain the socket while marks arrive, stay ineligible and recover on fresh data',()=>{
+ const {feed,seen,trade,kline,advance}=fixture('POPCATUSDT');const retries=[];
+ feed.liveWatchStarted=BASE;feed.reconnect=reason=>retries.push(reason);
+ feed.consume(kline());feed.consume(trade());
+ advance(11000);
+ feed.consume({e:'markPriceUpdate',E:BASE+11000,s:'POPCATUSDT',p:'1'});
+ feed.checkFreshness();
+ assert.equal(feed.state,'waiting');assert.equal(feed.healthy(),false);assert.equal(retries.length,0);
+ feed.checkFreshness();assert.equal(seen.states.filter(s=>s.state==='waiting').length,1);
+ feed.consume(kline(true));assert.equal(seen.candles.at(-1)[1].live,false);
+ feed.consume(trade(2));assert.equal(feed.state,'live');assert.equal(feed.healthy(),true);
+ advance(11000);feed.checkFreshness();assert.equal(retries.length,1);
+});

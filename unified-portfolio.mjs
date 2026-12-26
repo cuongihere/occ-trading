@@ -225,7 +225,7 @@ export class UnifiedPortfolio{
  marketStatus(symbol){
   const feed=this.feeds.get(symbol),engine=this.engines.get(symbol);
   const healthy=Boolean(feed?.healthy());
-  return {state:feed?.state||'disconnected',healthy,ready:healthy&&engine?.ready===true,
+  return {state:feed?.state||'disconnected',message:feed?.message||'',healthy,ready:healthy&&engine?.ready===true,
    lastCandleTime:engine?.lastCandleTime??null};
  }
  persist(){
