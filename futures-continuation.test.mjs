@@ -165,3 +165,12 @@ test('disabled, stale, wrong side, AUTO off and insufficient balance never add o
  await assert.rejects(add(),/số dư/);
  assert.deepEqual(state.algos.map(a=>a.algoId),ids);assert.ok(state.calls.slice(at).every(c=>c.method==='GET'));
 });
+
+test('a full-position guard firing before entry sends no addition and can reconcile FLAT',async t=>{
+ const {s,api,state,fillLeg,add,entryPosts}=await fixture(t);fillLeg('TP1');await s.monitor();
+ const post=api.post.bind(api);api.post=async(path,p)=>{const ack=await post(path,p);
+  if(p.clientAlgoId?.endsWith('-GSL'))fillLeg('GSL');return ack;};
+ const count=entryPosts().length;await assert.rejects(add(),/SL phủ tổng/);
+ assert.equal((await s.autoReconcile()).status,'clean');assert.equal(state.qty,0);
+ assert.equal(entryPosts().length,count);assert.equal(state.algos.length,0);assert.equal(hasContinuation(s),false);
+});

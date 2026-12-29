@@ -49,6 +49,11 @@ async function guardRow(s,r){
  return row;
 }
 async function discardPrepared(s,r){
+ if(r.guard&&!r.guard.rejected&&!r.guard.id){
+  r.guard.id=String((await guardRow(s,r)).algoId);write(path(s),r);
+ }
+ const initial=await s.inspect();accountOK(s,initial);
+ if(initial.positionBTC===0)return finishFlat(s,r,{orderId:'0',executedQty:0,side:r.side==='LONG'?'BUY':'SELL'});
  if(r.guard&&!r.guard.rejected){
   const row=await guardRow(s,r);
   if(!['CANCELED','CANCELLED','REJECTED','EXPIRED'].includes(row.algoStatus)){
