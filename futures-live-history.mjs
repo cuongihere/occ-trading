@@ -2,7 +2,7 @@
 // Every trade is identified through a Binance orderId and verified OCCBTC client prefix.
 import {syncKnownOrderFills} from './binance-live-stats.mjs';
 const ROOT=/^OCC(?:BTC|M)-[0-9a-f]{14}$/;
-const ALGO=/^(OCC(?:BTC|M)-[0-9a-f]{14})(?:-R[0-9a-f]{6})?-(SL[12]?|TP[123])$/;
+const ALGO=/^(OCC(?:BTC|M)-[0-9a-f]{14})(?:-R[0-9a-f]{6})?-(GSL|SL[12]?|TP[123])$/;
 const numericOrder=v=>/^[1-9][0-9]{0,23}$/.test(String(v??''))?String(v):null;
 const sideFor=side=>side==='LONG'?'BUY':side==='SHORT'?'SELL':null;
 // Binance allOrders/allAlgoOrders default to RECENT 7 DAYS even with limit 1000.
@@ -44,9 +44,9 @@ export async function fetchWindowedOrderHistory(api,endpoint,{now=Date.now(),day
  }
  return {rows:[...unique.values()],calls,startAt:earliest,checkedAt:now};
 }
-export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=null,symbol=ledger.symbol||'BTCUSDT',window=null}={}){
+export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=null,symbol=ledger.symbol||'BTCUSDT',window=null,groupAliases={}}={}){
  const warnings=[];let discovered=0;
- const add=record=>{if(ledger.register(record))discovered++;};
+ const add=record=>{if(ledger.register({...record,groupId:groupAliases[record.groupId]||record.groupId}))discovered++;};
  let ordinary=[];
  try{
   ordinary=(await fetchWindowedOrderHistory(api,'/fapi/v1/allOrders',{symbol,...window})).rows;
@@ -56,7 +56,7 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
   const id=numericOrder(order?.orderId),client=String(order?.clientOrderId||'');
   const amount=Number(order?.executedQty);
   const hasRealFill=Number.isFinite(amount)&&amount>0&&
-   (order?.status==='FILLED'||(order?.type==='LIMIT'&&
+   (order?.status==='FILLED'||(['MARKET','LIMIT'].includes(order?.type)&&
     ['PARTIALLY_FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH'].includes(order.status)));
   if(!id||!ROOT.test(client)||order.symbol!==symbol||
      !['MARKET','LIMIT'].includes(order.type)||order.positionSide!=='BOTH'||!hasRealFill||
@@ -101,7 +101,7 @@ export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=nul
   const [client,group,suffix]=match;
   const stepped=suffix==='SL1'||suffix==='SL2';
   if(stepped&&(a.orderType!=='STOP_MARKET'||!(a.reduceOnly===true||a.reduceOnly==='true')))continue;
-  const role=stepped?'SL':suffix;
+  const role=stepped||suffix==='GSL'?'SL':suffix;
   const previous=registered.get(actual);
   if(previous&&previous.client_id===client&&previous.role===role&&previous.side===a.side)continue;
   const canonicalGroup=checkpoint?.entry?.algoPrefix===group?
@@ -262,7 +262,7 @@ const orderRetentionError=message=>/\/fapi\/v1\/all(?:Algo)?Orders\b[^\n]*\(code
 // Backfill exchange ownership and executions from oldest to newest, so an
 // algo created in one window can own a fill in a later one. Preserve local
 // executions forever. The exchange only serves recent order / trade history.
-export async function syncOCCPnlHistory(api,ledger,{now=api.exchangeNow?.()??Date.now(),recentOnly=false,archived=false,checkpoint=null,intent=null}={}){
+export async function syncOCCPnlHistory(api,ledger,{now=api.exchangeNow?.()??Date.now(),recentOnly=false,archived=false,checkpoint=null,intent=null,groupAliases={}}={}){
  const symbol=ledger.symbol,oldest=retainedFrom(now);
  const recent=ledger.historyMeta('occ_pnl_recent_end');
  const archivedAt=ledger.historyMeta('occ_pnl_archived_at');
@@ -278,7 +278,7 @@ export async function syncOCCPnlHistory(api,ledger,{now=api.exchangeNow?.()??Dat
   const span=ledger.historyMeta(key)||PNL_WINDOW,end=Math.min(wantedEnd,start+span-1);
   try{
    const window={startTime:start,now:end,maxCalls:16};
-   const discovery=await discoverOCCOrderIds(reader,ledger,{symbol,window,
+   const discovery=await discoverOCCOrderIds(reader,ledger,{symbol,window,groupAliases,
     checkpoint:includeOpen?checkpoint:null,intent:includeOpen?intent:null});
    const expired=discovery.warnings.find(orderRetentionError);
    if(expired)throw Error(expired);

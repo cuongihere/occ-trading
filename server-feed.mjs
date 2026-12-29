@@ -170,7 +170,7 @@ export class BinanceFeed {
       const completed=chartCandle(k);
       if(completed)this.closedM15=completed;
       if(this.partialM15?.time===time)this.partialM15=null;
-      this.cb.onCandle?.({symbol:this.symbol,time,open:Number(k.o),close:Number(k.c),closeTime:Number(k.T)},{symbol:this.symbol,live:live && this.healthy(),observedAt:this.now(),receivedAt,exchangeAt:eventTime});
+      this.cb.onCandle?.({symbol:this.symbol,time,open:Number(k.o),high:Number(k.h),low:Number(k.l),close:Number(k.c),closeTime:Number(k.T)},{symbol:this.symbol,live:live && this.healthy(),observedAt:this.now(),receivedAt,exchangeAt:eventTime});
     } else {
       this.cb.onMark?.({symbol:this.symbol,price:Number(d.p),time:eventTime,fundingRate:Number(d.r),nextFundingTime:Number(d.T),receivedAt,exchangeAt:eventTime});
       this.cb.onMeta?.({symbol:this.symbol,fundingRate:Number(d.r),nextFundingTime:Number(d.T),fundingStatus:'excluded'});

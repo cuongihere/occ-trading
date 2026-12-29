@@ -1049,6 +1049,10 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   </label>
   <label class="stepStopOption"><input id="stepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL cách TP1 theo cùng khoảng đệm.</small></span></label>
   <label>Khoảng đệm mỗi lần đẩy SL (%)<input id="stepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới mốc đẩy SL, SHORT trên mốc đẩy SL. SL chỉ siết thêm.</small></label>
+  <label class="stepStopOption"><input id="continuationEnabled" type="checkbox"><span>Vào thêm khi tiếp diễn OCC<small>M15 hồi chạm vùng OCC rồi rút râu, đóng xác nhận cùng chiều. Mỗi nhịp chỉ thêm một lần, khớp MARKET.</small></span></label>
+  <label>Ký quỹ mỗi lần thêm (USDT)<input id="continuationMarginUSDT" type="text" inputmode="decimal" value="20"></label>
+  <label>Số lần thêm tối đa / vị thế<input id="continuationMaxAdds" type="number" min="1" max="10" step="1" value="2"></label>
+  <p class="small" style="grid-column:1/-1">Sau khi thêm: lấy entry và khối lượng tổng Binance, đặt lại SL/TP1–TP3 theo cấu hình. Chu kỳ TP bắt đầu lại; SL mới có thể lùi so với SL đã đẩy. Ký quỹ thêm dùng cùng đòn bẩy của mã.</p>
   <div id="sizingAlert" class="sizingAlert unavailable" role="status" aria-live="polite">Đang kiểm tra khối lượng TP1/TP2/TP3 theo Binance…</div>
   <div class="settingActions"><div class="row"><button id="save" class="primary">Lưu cấu hình</button>
 <button id="applyLeverage" class="minor" disabled>Áp dụng đòn bẩy lên Binance</button></div>
@@ -1259,6 +1263,10 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
   <label>Chờ LIMIT (s)<input id="coinLimitWait" type="number" step="1"></label>
   <label class="stepStopOption"><input id="coinStepStopEnabled" type="checkbox"><span>Dời SL theo TP<small>TP1 khớp đủ → SL cách entry theo khoảng đệm. TP2 khớp đủ → SL cách TP1 theo cùng khoảng đệm.</small></span></label>
   <label>Khoảng đệm mỗi lần đẩy SL (%)<input id="coinStepStopBufferPct" type="text" inputmode="decimal" value="0" placeholder="Ví dụ 0,5"><small>0,5 = 0,5%. LONG dưới mốc đẩy SL, SHORT trên mốc đẩy SL. SL chỉ siết thêm.</small></label>
+  <label class="stepStopOption"><input id="coinContinuationEnabled" type="checkbox"><span>Vào thêm khi tiếp diễn OCC<small>M15 hồi chạm vùng OCC rồi rút râu, đóng xác nhận cùng chiều. Mỗi nhịp chỉ thêm một lần, khớp MARKET.</small></span></label>
+  <label>Ký quỹ mỗi lần thêm (USDT)<input id="coinContinuationMarginUSDT" type="text" inputmode="decimal" value="20"></label>
+  <label>Số lần thêm tối đa / vị thế<input id="coinContinuationMaxAdds" type="number" min="1" max="10" step="1" value="2"></label>
+  <p class="small" style="grid-column:1/-1">Sau khi thêm: lấy entry và khối lượng tổng Binance, đặt lại SL/TP1–TP3 theo cấu hình. Chu kỳ TP bắt đầu lại; SL mới có thể lùi so với SL đã đẩy. Ký quỹ thêm dùng cùng đòn bẩy của mã.</p>
  </div>
  <p class="small">Cùng logic OCC BTC; mỗi mã có ký quỹ, leverage, SL/TP và checkpoint riêng. Không sửa khi vị thế/lệnh chưa đối soát.</p>
  <div id="coinSettingsMsg" class="small" style="color:#fac99a"></div>
@@ -1361,10 +1369,12 @@ function config(){return {side:$('side').value,marginUSDT:val('marginUSDT'),leve
  slPercent:val('sl'),tpMode:$('mode').value,tp1Val:val('tp1'),tp2Val:val('tp2'),
  tp3Val:val('tp3'),tp1Qty:val('q1'),tp2Qty:val('q2'),reverseOnSignal:$('reverseToggle').checked,
  stepStopEnabled:$('stepStopEnabled').checked,stepStopBufferPct:$('stepStopBufferPct').value.trim().replace(',','.'),
+ continuationEnabled:$('continuationEnabled').checked,continuationMarginUSDT:$('continuationMarginUSDT').value.trim().replace(',','.'),continuationMaxAdds:$('continuationMaxAdds').value,
  entryMode:$('entryMode').value,limitBasis:$('limitBasis').value,
  limitOffsetPct:val('limitOffsetPct'),limitWaitSeconds:val('limitWaitSeconds')};}
 function applyConfig(c){
  for(const [id,value] of Object.entries({side:c.side,marginUSDT:c.marginUSDT,leverage:c.leverage,
+ continuationMarginUSDT:c.continuationMarginUSDT??20,continuationMaxAdds:c.continuationMaxAdds??2,
  stepStopBufferPct:c.stepStopBufferPct??0,sl:c.slPercent,mode:c.tpMode,tp1:c.tp1Val,tp2:c.tp2Val,tp3:c.tp3Val,q1:c.tp1Qty,q2:c.tp2Qty,
  entryMode:c.entryMode??'MARKET',limitBasis:c.limitBasis??'OCC_CROSS',
  limitOffsetPct:c.limitOffsetPct??.05,limitWaitSeconds:c.limitWaitSeconds??90}))
@@ -1372,6 +1382,7 @@ function applyConfig(c){
  updateLimitPriceControls();
  $('reverseToggle').checked=c.reverseOnSignal===true;
  $('stepStopEnabled').checked=c.stepStopEnabled===true;
+ $('continuationEnabled').checked=c.continuationEnabled===true;
  $('reverseState').textContent=c.reverseOnSignal===true?'ON':'OFF';
  quantities();
 }
@@ -1439,7 +1450,7 @@ async function saveConfig(force=false){
  try{await request('config',config());$('settingStatus').textContent='Đã lưu vào máy ✓';return true;}
  catch(e){$('settingStatus').textContent='Chưa lưu: '+e.message;return false;}
 }
-for(const id of [...numbers,'side','mode','entryMode','limitBasis','stepStopEnabled','stepStopBufferPct']){
+for(const id of [...numbers,'side','mode','entryMode','limitBasis','stepStopEnabled','stepStopBufferPct','continuationEnabled','continuationMarginUSDT','continuationMaxAdds']){
  $(id).addEventListener('input',()=>{
   editingUntil=Date.now()+1500;updateLimitPriceControls();quantities();scheduleSizingValidation();
   $('settingStatus').textContent='Đang sửa…';
@@ -2291,7 +2302,7 @@ const unifiedUI=(()=>{
    btn.onclick=()=>choose(row.symbol);
    const card=document.createElement('div');card.className='watchCard'+(selected===row.symbol?' selected':'');
    const market=document.createElement('div');market.className='watchMarket'+(row.market?.ready?' ready':'');
-   market.title=row.market?.message||'';
+   market.title=(row.market?.message||'')+(row.config?.continuationEnabled?' · Tiếp diễn: '+(row.continuation?.count||0)+'/'+row.config.continuationMaxAdds+(row.continuation?.pending?' · Đang đối soát':''):'');
    market.textContent=row.market?.ready?'● WebSocket sẵn sàng':'● '+(row.market?.state==='connecting'?'Đang đồng bộ nến':row.market?.state==='waiting'?'Chờ giao dịch/nến mới':'Chờ dữ liệu trực tiếp');
    const actions=document.createElement('div');actions.className='watchCardActions';
    const settings=document.createElement('button');settings.type='button';settings.className='minor watchSettings';settings.textContent='Settings';settings.title='Cài đặt lệnh '+row.symbol;
@@ -2415,6 +2426,8 @@ const unifiedUI=(()=>{
    coinQty1:'tp1Qty',coinQty2:'tp2Qty',coinReverse:'reverseOnSignal',
    coinLimitBasis:'limitBasis',coinLimitOffset:'limitOffsetPct',coinLimitWait:'limitWaitSeconds'};
   for(const [id,key] of Object.entries(map))el(id).value=String(cfg[key]);
+  el('coinContinuationEnabled').checked=cfg.continuationEnabled===true;
+  el('coinContinuationMarginUSDT').value=String(cfg.continuationMarginUSDT??20);el('coinContinuationMaxAdds').value=String(cfg.continuationMaxAdds??2);
   el('coinStepStopEnabled').checked=cfg.stepStopEnabled===true;el('coinStepStopBufferPct').value=String(cfg.stepStopBufferPct??0);
  }
  function readCoinConfig(){
@@ -2425,6 +2438,7 @@ const unifiedUI=(()=>{
    tp2Val:Number(el('coinTp2').value),tp3Val:Number(el('coinTp3').value),
    tp1Qty:Number(el('coinQty1').value),tp2Qty:Number(el('coinQty2').value),
    reverseOnSignal:el('coinReverse').value==='true',stepStopEnabled:el('coinStepStopEnabled').checked,stepStopBufferPct:el('coinStepStopBufferPct').value.trim().replace(',','.'),
+   continuationEnabled:el('coinContinuationEnabled').checked,continuationMarginUSDT:el('coinContinuationMarginUSDT').value.trim().replace(',','.'),continuationMaxAdds:el('coinContinuationMaxAdds').value,
    limitBasis:el('coinLimitBasis').value,
    limitOffsetPct:Number(el('coinLimitOffset').value),
    limitWaitSeconds:Number(el('coinLimitWait').value)};

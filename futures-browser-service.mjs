@@ -1,3 +1,4 @@
+import {hasContinuation,addContinuation,recoverContinuation,continuationHistory} from './futures-continuation.mjs';
 import {isPositionReference,verifyAdoptedExposure,custodyAccount,onlyWatchedEntriesRemoved} from './futures-adopt-position.mjs';
 // Browser-based BTCUSDT connection; credentials exist only in server memory.
 // Futures thật auto-trade is an opt-in isolated executor; production order placement remains gated.
@@ -69,12 +70,13 @@ export class BrowserFutures{
   this.limitCancelUncertain=unresolved?.phase==='LIMIT_CANCEL_SENDING';
   const prior=existsSync(this.protectionPath)?new ProtectionCheckpoint(this.protectionPath).load():null;
   this.previousProtection=prior&&prior.phase!=='IDLE'?prior:null; // Untrusted until signed exchange readback.
-  if((unresolved&&unresolved.phase!=='CLEARED')||(prior&&prior.phase!=='IDLE')||this.hasPendingStepStop()){
+  if((unresolved&&unresolved.phase!=='CLEARED')||(prior&&prior.phase!=='IDLE')||this.hasPendingStepStop()||hasContinuation(this)){
    this.halted=true;this.error='Có lệnh Futures thật chưa đối soát sau lần chạy trước. Kiểm tra Binance Futures thật trước khi tạo lệnh mới.';
   }
  }
  hasPendingStepStop(){return existsSync(this.stepStopPath);}
  assertNoPendingStepStop(){
+  if(hasContinuation(this))throw Error(this.symbol+' · Đang đối soát lần vào thêm; chưa thực hiện thao tác khác.');
   if(this.hasPendingStepStop())throw Error(this.symbol+' · Lần đổi SL chưa xác minh xong. Tắt AUTO và chọn Đối soát.');
  }
  rememberStepMonitorFailure(message,remaining=6){
@@ -148,7 +150,7 @@ export class BrowserFutures{
   const path=this.ledgerPath;
   mkdirSync(this.dir,{recursive:true});
   const ledger=new LiveStatsLedger(path,{symbol:this.symbol});
-  try{return ledger.register({orderId,groupId,clientId,role,side});}
+  try{return ledger.register({orderId,groupId:continuationHistory(this).aliases[groupId]||groupId,clientId,role,side});}
   finally{ledger.close();}
  }
  async refreshOCCPnlHistory({recentOnly=false}={}){
@@ -166,7 +168,7 @@ export class BrowserFutures{
    try{
     const checkpoint=this.activeProtection||this.previousProtection;
     const intent=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
-    return await syncOCCPnlHistory(api,ledger,{checkpoint,intent,recentOnly});
+    return await syncOCCPnlHistory(api,ledger,{checkpoint,intent,recentOnly,groupAliases:continuationHistory(this).aliases});
    }finally{ledger.close();}
   })().catch(e=>{this.log('PNL_HISTORY_ERROR','Chưa đồng bộ đủ P&L '+this.symbol+' · '+e.message);return null;});
   this.pnlHistoryTask=task;
@@ -188,7 +190,7 @@ export class BrowserFutures{
     const syncExchangeTrades=force||Date.now()-this.lastExchangeTradeAttempt>=(this.symbol==='BTCUSDT'?300000:1800000);
     if(syncExchangeTrades)this.lastExchangeTradeAttempt=Date.now();
     const result=await syncOCCLiveHistory(this.api,ledger,{
-     checkpoint,intent,syncIncome,syncExchangeTrades});
+     checkpoint,intent,syncIncome,syncExchangeTrades,groupAliases:continuationHistory(this).aliases});
     if(result.incomeUpdated)this.lastIncomeSync=Date.now();
     if(result.exchangeTradesUpdated)this.lastExchangeTradeSync=Date.now();
     this.historyCount=result.report.summary.closed;
@@ -212,7 +214,7 @@ export class BrowserFutures{
  }
  setReverseOnSignal(enabled){
   if(typeof enabled!=='boolean')throw Error('Công tắc đảo chiều phải là ON hoặc OFF');
-  if(this.busy||this.pendingLimit)throw Error('Đang xử lý/đợi LIMIT OCC, không đổi chế độ đảo chiều lúc này');
+  if(this.busy||this.pendingLimit||hasContinuation(this))throw Error('Đang xử lý/đợi LIMIT OCC, không đổi chế độ đảo chiều lúc này');
   const next=validateLiveConfig({...this.config,reverseOnSignal:enabled});
   mkdirSync(this.dir,{recursive:true});
   const temp=this.path+'.tmp';
@@ -222,7 +224,7 @@ export class BrowserFutures{
   return this.snapshot();
  }
  saveConfig(input){
-  if(this.armed||this.busy||this.activeProtection||this.previousProtection||this.pendingLimit)throw Error('Tắt Auto và xử lý hết LIMIT/vị thế Futures trước khi sửa cấu hình');
+  if(this.armed||this.busy||this.activeProtection||this.previousProtection||this.pendingLimit||hasContinuation(this))throw Error('Tắt Auto và xử lý hết LIMIT/vị thế Futures trước khi sửa cấu hình');
   this.config=validateLiveConfig({stepStopEnabled:this.config.stepStopEnabled,stepStopBufferPct:this.config.stepStopBufferPct??0,...input});
   mkdirSync(this.dir,{recursive:true});
   const temp=this.path+'.tmp';writeFileSync(temp,JSON.stringify(this.config,null,2),{mode:0o600});renameSync(temp,this.path);
@@ -241,6 +243,7 @@ export class BrowserFutures{
    lastExchangeTradeSync:this.lastExchangeTradeSync,
    historyError:this.historyError,historyCount:this.historyCount,
    protectedPosition:this.activeProtection?{entry:this.activeProtection.entry,stop:this.activeProtection.stop,tps:this.activeProtection.tps}:null,
+   continuation:{count:this.activeProtection?.entry?.continuation?.count||0,pending:hasContinuation(this)},
    config:this.config,account:this.account,credentialSaved:this.vault.exists(),lastAccountSync:this.lastAccountSync,
    canResumeManaged:this.canResumeManagedPosition(),observeExistingOnly:this.observeExistingOnly,
    lastEntryTiming:this.lastEntryTiming,lastReversal:this.lastReversal,
@@ -565,6 +568,7 @@ export class BrowserFutures{
   this.stepMonitorRecovery=null;
   this.recoveryStatus='checking';this.lastRecoveryCheck=Date.now();
   try{
+   if(hasContinuation(this)){await recoverContinuation(this);return this.snapshot();}
    if(this.hasPendingStepStop()){
     if(this.pendingLimit||isReversalIntent(readReversalIntent(this)))throw Error(this.symbol+' · Xung đột giữa SL và lệnh đang đối soát');
     await advanceStepStop(this,{recoverOnly:true,retryConfirmedCancel:true});
@@ -1132,9 +1136,11 @@ export class BrowserFutures{
   throw Error('Binance chưa giải phóng ký quỹ sau khi xác nhận FLAT');
  }
  async signal(signal,feedHealthy,quoteProvider=null,dispatchGuard=null){
+  if(hasContinuation(this)){this.log('SIGNAL_SKIPPED','Chờ đối soát lần vào thêm');return;}
   if(this.hasPendingStepStop()){this.log('SIGNAL_SKIPPED','Chờ đối soát lần đổi SL trước khi mở hoặc đảo lệnh');return;}
   const blocked=!this.armed?'AUTO OFF':this.busy?'Bot đang xử lý':this.halted?'Khóa an toàn':this.adoptedEntries?'Đang quản lý lệnh chờ đã nhận từ Binance':this.pendingLimit?'LIMIT đang chờ':this.environment!=='production'?'Chưa kết nối production':!feedHealthy?'Feed chưa đồng bộ':!signal?.side?'Thiếu chiều tín hiệu':null;
   if(blocked){this.log('SIGNAL_SKIPPED',blocked,{side:signal?.side});return;}
+  if(signal.kind==='CONTINUATION')return addContinuation(this,signal,quoteProvider,dispatchGuard);
   const existing=this.activeProtection;
   // Resuming a protected trade must not silently disable the explicit
   // reverseOnSignal toggle. Watch-only applies only when reverse is OFF.
@@ -1369,7 +1375,7 @@ this.notifySquareProtected(result);
  }
  // Monitor only the position and orders that OCC placed; never cancel unknown orders.
  async monitor(){
-  if(!this.api||this.environment!=='production'||this.busy||this.pendingLimit||!this.activeProtection)return;
+  if(!this.api||this.environment!=='production'||this.busy||this.pendingLimit||hasContinuation(this)||!this.activeProtection)return;
   const recovery=this.stepMonitorRecovery,entry=this.activeProtection.entry;
   if(this.halted&&(!recovery||recovery.api!==this.api||recovery.entryId!==String(entry.orderId)||
     recovery.clientId!==entry.clientPrefix||recovery.message!==this.error))return;
