@@ -2,9 +2,18 @@
 const finite=(v,name)=>{const n=Number(v);if(!Number.isFinite(n))throw Error('Invalid '+name);return n;};
 export const defaultLiveConfig=Object.freeze({side:'BOTH',marginUSDT:20,leverage:5,
  slPercent:1,tpMode:'Percent',tp1Val:1,tp2Val:2,tp3Val:3,tp1Qty:33,tp2Qty:33,reverseOnSignal:false,stepStopEnabled:false,stepStopBufferPct:0,
+ continuationEnabled:false,continuationMarginUSDT:20,continuationMaxAdds:2,
  entryMode:'MARKET',limitBasis:'OCC_CROSS',limitOffsetPct:0.05,limitWaitSeconds:90});
 export function validateLiveConfig(value){
  const c={...defaultLiveConfig,...value};
+ if(typeof c.continuationEnabled!=='boolean')throw Error('Tiếp diễn phải là ON hoặc OFF');
+ for(const key of ['continuationMarginUSDT','continuationMaxAdds']){
+  const raw=String(c[key]).trim().replace(',','.');
+  if(!raw)throw Error('Thiếu cấu hình tiếp diễn');
+  c[key]=finite(raw,key);
+ }
+ if(c.continuationMarginUSDT<=0||c.continuationMarginUSDT>1000||!Number.isInteger(c.continuationMaxAdds)||c.continuationMaxAdds<1||c.continuationMaxAdds>10)
+  throw Error('Tiếp diễn: ký quỹ trên 0 đến 1.000 USDT, số lần thêm từ 1 đến 10');
  const rawBuffer=String(c.stepStopBufferPct).trim().replace(',','.');
  if(rawBuffer==='')throw Error('Khoảng đệm SL không được để trống');
  c.stepStopBufferPct=finite(rawBuffer,'stepStopBufferPct');

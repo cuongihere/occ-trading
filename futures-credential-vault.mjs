@@ -2,7 +2,8 @@
 // No plaintext credentials are written to disk or passed on the process command line.
 import {spawnSync} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync,renameSync,unlinkSync,mkdirSync} from 'node:fs';
-import {dirname} from 'node:path';
+import {dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 const PS_SCRIPT=[
  "$ErrorActionPreference='Stop'",
  "Add-Type -AssemblyName System.Security",
@@ -30,7 +31,10 @@ function windowsDpapi(bytes,mode){
  return Buffer.from(result.stdout.trim(),'base64');
 }
 export class WindowsCredentialVault{
- constructor(path,{crypt=windowsDpapi}={}){this.path=path;this.crypt=crypt;}
+ constructor(path,{crypt=windowsDpapi}={}){
+  if(process.platform==='darwin'&&crypt===windowsDpapi)return new MacCredentialVault(path);
+  this.path=path;this.crypt=crypt;
+ }
  exists(){return existsSync(this.path);}
  save({apiKey,apiSecret}){
   if(typeof apiKey!=='string'||typeof apiSecret!=='string'||apiKey.length<8||apiSecret.length<8)
@@ -60,4 +64,23 @@ export class WindowsCredentialVault{
   }finally{plain.fill(0);}
  }
  delete(){if(this.exists())unlinkSync(this.path);}
+}
+
+export class MacCredentialVault{
+ constructor(path){this.account=resolve(path);this.helper=fileURLToPath(new URL('./runtime/occ-keychain',import.meta.url));}
+ run(operation,input){
+  const r=spawnSync(this.helper,[operation,this.account],{input,encoding:'utf8',timeout:45000,maxBuffer:65536});
+  if(r.status===3)return null;
+  if(r.error||r.status!==0)throw Error('Không truy cập được macOS Keychain. Hãy mở khóa Keychain và thử lại.');
+  return r.stdout;
+ }
+ exists(){return this.run('exists')!==null;}
+ save({apiKey,apiSecret}){
+  if(typeof apiKey!=='string'||typeof apiSecret!=='string'||apiKey.length<8||apiSecret.length<8)
+   throw Error('API credentials không hợp lệ');
+  const plain=Buffer.from(JSON.stringify({apiKey,apiSecret}));
+  try{this.run('save',plain);}finally{plain.fill(0);}
+ }
+ load(){const raw=this.run('load');return raw===null?null:JSON.parse(raw);}
+ delete(){this.run('delete');}
 }

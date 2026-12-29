@@ -82,9 +82,9 @@ test('Auto remains selected through Binance feed interruption and only OFF or ex
  const server=read('server.mjs'),html=read('BINANCE_UI_PREVIEW.html'),portfolio=read('unified-portfolio.mjs');
  assert.doesNotMatch(server,/s\.state!=='live'&&browserFutures\.armed\)browserFutures\.disarm\(\)/);
  const candleHandler=server.slice(server.indexOf('onCandle(bar,opts)'),server.indexOf('onStatus('));
- assert.match(candleHandler,/if\(signal&&opts\.live\)/);
+ assert.match(candleHandler,/if\(executionSignal&&opts\.live\)/);
  assert.match(candleHandler,/const generation=feed\.generation/);
- assert.match(candleHandler,/portfolio\.handleSignal\('BTCUSDT',signal,\(\)=>feed\.generation===generation&&feed\.healthy\(\),/);
+ assert.match(candleHandler,/portfolio\.handleSignal\('BTCUSDT',executionSignal,\(\)=>feed\.generation===generation&&feed\.healthy\(\),/);
  const dispatch=portfolio.slice(portfolio.indexOf('async handleSignal('),portfolio.indexOf('runMaintenance('));
  assert.match(dispatch,/!armedAtDetection\|\|!s\.armed\?'AUTO OFF'/);
  assert.match(dispatch,/!isHealthy\(\)\?'Feed không khỏe'/);
@@ -554,7 +554,7 @@ test('Trade sidebar preserves separate API, live quote and scoped Auto settings 
  const tradeConfig=settings;
  const tradeInputIds=[...tradeConfig.matchAll(/<label\b[^>]*>[\s\S]*?<(?:input|select)\b[^>]*\bid="([^"]+)"/g)].map(x=>x[1]);
  assert.deepEqual(tradeInputIds,['marginUSDT','leverage','side','entryMode','limitBasis','limitOffsetPct','limitWaitSeconds',
-  'sl','mode','tp1','tp2','tp3','q1','q2','q3','reverseToggle','stepStopEnabled','stepStopBufferPct']);
+  'sl','mode','tp1','tp2','tp3','q1','q2','q3','reverseToggle','stepStopEnabled','stepStopBufferPct','continuationEnabled','continuationMarginUSDT','continuationMaxAdds']);
  assert.doesNotMatch(settings,/id="squareSaveKey"/);
  assert.match(html,/<section id="squarePanel"[\s\S]*?id="squareSaveKey"/);
  for(const id of ['entryMode','limitBasis','limitOffsetPct','limitWaitSeconds'])

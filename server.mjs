@@ -94,9 +94,10 @@ const feed=new BinanceFeed({
  onCandle(bar,opts){
   const previousBar=liveSignalEngine.lastCandleTime;
   const signal=liveSignalEngine.onCandle(bar,opts);
-  if(signal&&opts.live){
+  const executionSignal=signal||(browserFutures.config.continuationEnabled?liveSignalEngine.continuationSignal:null);
+  if(executionSignal&&opts.live){
    const generation=feed.generation;
-   portfolio.handleSignal('BTCUSDT',signal,()=>feed.generation===generation&&feed.healthy(),
+   portfolio.handleSignal('BTCUSDT',executionSignal,()=>feed.generation===generation&&feed.healthy(),
     ()=>btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}))
     .catch(e=>console.error('Futures AUTO:',e.message));
   }

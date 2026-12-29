@@ -227,3 +227,14 @@ Về API: Binance Square OpenAPI dùng `/image/presignedUrl`,
 
 Kiểm thử tự động/Windows build không thể thay thế kiểm chứng thực tế tài khoản.
 Không chứa khóa Futures/Square mẫu hoặc thông tin cá nhân trong Git.
+
+
+## Vào thêm theo tiếp diễn OCC (M15)
+
+Trong Settings của từng mã, bật **Vào thêm khi tiếp diễn OCC**, nhập **Ký quỹ mỗi lần thêm (USDT)** và **Số lần thêm tối đa / vị thế**. Mặc định tắt, ký quỹ thêm 20 USDT, tối đa 2 lần (có thể đặt 1–10). Lưu trước khi bật AUTO và trước khi có vị thế. Mã mới thêm luôn tắt tiếp diễn, kể cả khi BTC đang bật.
+
+Tín hiệu dùng nến M15 đã đóng và vùng giữa hai đường OCC của nến hoàn tất trước đó. Phải có một nến nằm hoàn toàn ngoài vùng theo hướng xu hướng, sau đó mới xét hồi chạm. SHORT cần nến giảm có râu trên chiếm ít nhất 25% biên nến, chạm vùng rồi đóng dưới vùng. LONG đối xứng. Hướng OCC phải vẫn cùng chiều, không có giao cắt đảo hướng. Không dùng nến lịch sử sau reconnect để vào thêm. Mỗi nhịp hồi chỉ xử lý một lần, muốn có nhịp mới giá phải rời vùng bằng một nến hoàn tất.
+
+Chỉ thêm khi có vị thế OCC cùng chiều đã đối soát, AUTO ON, dữ liệu mới và đủ số dư. Lệnh thêm dùng MARKET, đòn bẩy hiện tại của mã; chế độ MARKET/LIMIT của lệnh OCC ban đầu không đổi. Sau khi Binance xác nhận lệnh thêm đã kết thúc (kể cả khớp một phần rồi hết hạn), app lấy entry trung bình và khối lượng tổng thực tế để tính lại SL và TP1–TP3. TP bắt đầu chu kỳ mới; phần lãi đã chốt vẫn giữ. SL có thể lùi so với SL đã đẩy trước lần thêm. Sau đó đẩy SL theo TP và khoảng đệm vẫn áp dụng bình thường.
+
+App giữ SL phủ toàn bộ vị thế trong lúc chuyển đổi, xác minh SL thay thế trước khi dọn lệnh cũ và lưu hồ sơ khôi phục trước mỗi lần gửi. Nếu kết quả gửi chưa rõ, app khóa lệnh mới và đối soát theo ID, không tự gửi lại lệnh vào thêm. Mở lại app không tự bật AUTO. SL/TP, chốt manual và số lần thêm được quản lý theo vị thế tổng, không tách mỗi lần thêm thành vị thế riêng. Nhật ký có các sự kiện CONTINUATION để theo dõi.

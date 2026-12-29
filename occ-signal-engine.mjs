@@ -1,5 +1,6 @@
 // Production-only causal OCC signal engine for Binance USDT perpetuals.
 // No paper positions, balances, simulated fills, funding or strategy order execution.
+import {OCCContinuation} from './occ-continuation.mjs';
 export const M15=900000,H4=14400000;
 const crossoverPrice=(open,baseOpen,baseClose)=>open+7*(baseOpen-baseClose);
 const barOf=b=>Array.isArray(b)?{time:+b[0],open:+b[1],close:+b[4],closeTime:+b[6]}:
@@ -13,7 +14,7 @@ export function smma(values,length=8){
 export class OCCSignalEngine{
  constructor({symbol='BTCUSDT'}={}){
   if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol))throw Error('Invalid OCC USDT perpetual symbol');
-  this.symbol=symbol;
+  this.symbol=symbol;this.continuation=new OCCContinuation();this.continuationSignal=null;
   this.ready=false;this.healthy=false;this.running=false;
   this.baseOpen=null;this.baseClose=null;this.currentH4=null;
   this.previous=null;this.lastCandleTime=null;this.history=[];
@@ -41,6 +42,7 @@ export class OCCSignalEngine{
   if(seed.at(-1).time!==start-H4)throw Error('H4 seed not contiguous');
   const first=h.find(b=>b.time===start);
   if(!first&&m[0].time!==start)throw Error('Missing current H4 opening price');
+  this.continuation.reset();this.continuationSignal=null;
   this.baseOpen=smma(seed.map(b=>b.open));this.baseClose=smma(seed.map(b=>b.close));
   this.currentH4={time:start,open:first?first.open:m[0].open};
   this.previous=null;this.lastCandleTime=null;this.history=[];this.ready=false;
@@ -48,6 +50,7 @@ export class OCCSignalEngine{
   this.ready=true;return {ready:this.ready,historyCount:this.history.length};
  }
  onCandle(input,{live=false,observedAt=Date.now()}={}){
+  this.continuationSignal=null;
   const b=barOf(input);
   if(!Number.isFinite(b.time)||b.time%M15!==0||b.closeTime!==b.time+M15-1||
     !(b.open>0)||!(b.close>0)||b.closeTime>=observedAt)
@@ -68,7 +71,10 @@ export class OCCSignalEngine{
   const triggerPrice=crossoverPrice(this.currentH4.open,this.baseOpen,this.baseClose);
   const side=this.previous!==null?
    (diff>0&&this.previous<=0?'LONG':diff<0&&this.previous>=0?'SHORT':null):null;
+  const previousBand=this.history.at(-1);
   this.history.push({time:b.time,closeTime:b.closeTime,close:b.close,openSeries,closeSeries});
+  this.continuationSignal=this.continuation.observe({...b,high:Number(input.high),low:Number(input.low)},
+   {previous:previousBand,current:this.history.at(-1),cross:side,live,eligible:this.running&&this.healthy,symbol:this.symbol,observedAt});
   if(this.history.length>1200)this.history.shift();
   this.previous=diff;this.lastCandleTime=b.time;
   if(b.closeTime===ht+H4-1){

@@ -1,0 +1,44 @@
+name: Build and test macOS portable
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos-portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare native Keychain helper
+        run: |
+          mkdir -p runtime
+          swiftc -O macos-keychain.swift -o runtime/occ-keychain
+      - name: Run unit and integration tests
+        run: node --test --test-concurrency=1
+      - name: Build portable ZIP
+        run: bash BUILD_MACOS.sh
+      - name: Verify packaged runtime, Keychain and lifecycle
+        run: |
+          ditto -x -k dist/OCC_Portable_macOS_${{ matrix.arch }}.zip "$RUNNER_TEMP/OCC smoke"
+          node .github/scripts/macos-smoke.mjs "$RUNNER_TEMP/OCC smoke/OCC_Portable_macOS_${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OCC_Portable_macOS_${{ matrix.arch }}
+          path: dist/OCC_Portable_macOS_${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 30
