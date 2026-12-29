@@ -14,3 +14,7 @@ Bản portable chưa được Apple notarize. Nếu macOS chặn mở, kiểm tr
 System Settings → Privacy & Security → Open Anyway cho tệp được tải từ kho dự án.
 Không cần tắt Gatekeeper toàn hệ thống.
 Bản này được kiểm thử trên macOS 15 cho từng kiến trúc.
+
+Với Mac Intel High Sierra 10.13.6, chọn OCC_Intel_HighSierra_candidate, giải nén cả hai lớp ZIP và mở OCC.app. Bản này dùng Node 16 đã hết hỗ trợ. Kiểm thử đóng gói chạy trên macOS 15 Intel, chưa xác minh trên máy 10.13.6 thực tế.
+Dừng phiên cũ trước khi mở bản mới. Nếu nút cũ không hoạt động, thoát tiến trình node của OCC trong Giám sát hoạt động sau khi bot xử lý xong lệnh. Giữ thư mục dữ liệu cũ.
+Trong Settings từng mã, mục Vào thêm khi tiếp diễn OCC mặc định tắt. Xem README_VI.md để biết cách đặt lại SL và TP trên vị thế tổng.
