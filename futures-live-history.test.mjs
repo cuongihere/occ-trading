@@ -320,3 +320,18 @@ test('Historical order pagination scans older BTC stop and rejects any saturated
  assert.equal(response.rows[0].actualOrderId,'88');
  assert.ok(response.calls>=5);
 });
+
+test('a continuation alias written during a history request is used for both entry and exit registration',async t=>{
+ const ledger=new LiveStatsLedger(pathFor(t)),api=reader(),get=api.get.bind(api);
+ const root='OCCBTC-11111111111111';let aliases={};
+ api.get=async(path,p)=>{
+  const result=await get(path,p);
+  if(path==='/fapi/v1/allOrders')aliases={[prefix]:root};
+  return result;
+ };
+ try{
+  const result=await syncOCCLiveHistory(api,ledger,{groupAliases:()=>aliases});
+  assert.equal(result.report.summary.closed,1);
+  assert.ok(ledger.orders().every(o=>o.group_id===root));
+ }finally{ledger.close();}
+});

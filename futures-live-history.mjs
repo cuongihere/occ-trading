@@ -46,7 +46,11 @@ export async function fetchWindowedOrderHistory(api,endpoint,{now=Date.now(),day
 }
 export async function discoverOCCOrderIds(api,ledger,{checkpoint=null,intent=null,symbol=ledger.symbol||'BTCUSDT',window=null,groupAliases={}}={}){
  const warnings=[];let discovered=0;
- const add=record=>{if(ledger.register({...record,groupId:groupAliases[record.groupId]||record.groupId}))discovered++;};
+ const add=record=>{
+  // A history scan can span an addition; resolve its durable alias at registration time.
+  const aliases=typeof groupAliases==='function'?groupAliases():groupAliases;
+  if(ledger.register({...record,groupId:aliases[record.groupId]||record.groupId}))discovered++;
+ };
  let ordinary=[];
  try{
   ordinary=(await fetchWindowedOrderHistory(api,'/fapi/v1/allOrders',{symbol,...window})).rows;

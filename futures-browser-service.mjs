@@ -168,7 +168,7 @@ export class BrowserFutures{
    try{
     const checkpoint=this.activeProtection||this.previousProtection;
     const intent=existsSync(this.intentPath)?JSON.parse(readFileSync(this.intentPath,'utf8')):null;
-    return await syncOCCPnlHistory(api,ledger,{checkpoint,intent,recentOnly,groupAliases:continuationHistory(this).aliases});
+    return await syncOCCPnlHistory(api,ledger,{checkpoint,intent,recentOnly,groupAliases:()=>continuationHistory(this).aliases});
    }finally{ledger.close();}
   })().catch(e=>{this.log('PNL_HISTORY_ERROR','Chưa đồng bộ đủ P&L '+this.symbol+' · '+e.message);return null;});
   this.pnlHistoryTask=task;
@@ -190,7 +190,7 @@ export class BrowserFutures{
     const syncExchangeTrades=force||Date.now()-this.lastExchangeTradeAttempt>=(this.symbol==='BTCUSDT'?300000:1800000);
     if(syncExchangeTrades)this.lastExchangeTradeAttempt=Date.now();
     const result=await syncOCCLiveHistory(this.api,ledger,{
-     checkpoint,intent,syncIncome,syncExchangeTrades,groupAliases:continuationHistory(this).aliases});
+     checkpoint,intent,syncIncome,syncExchangeTrades,groupAliases:()=>continuationHistory(this).aliases});
     if(result.incomeUpdated)this.lastIncomeSync=Date.now();
     if(result.exchangeTradesUpdated)this.lastExchangeTradeSync=Date.now();
     this.historyCount=result.report.summary.closed;
