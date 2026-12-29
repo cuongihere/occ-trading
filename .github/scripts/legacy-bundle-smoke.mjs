@@ -22,6 +22,30 @@ for(let i=0;i<120;i++){
  await delay(250);
 }
 assert.equal(status?.app,'occ-futures','Native app launcher failed');
-const stop=await fetch(base+'/control/app/stop',{method:'POST',headers:{origin:base,'x-occ-local':'1','x-occ-lifecycle':status.token,'content-type':'application/json'},body:'{}'});
-assert.equal(stop.status,202);
-console.log('Native OCC.app launch and deployment targets verified; actual High Sierra still requires device validation.');
+// Run the actual dashboard handlers with legacy browser globals, against OCC.app.
+const {runInNewContext}=await import('node:vm');
+const html=await (await fetch(base+'/binance')).text();
+assert.ok(html.includes('coinContinuationEnabled'));
+const controls=html.split('<script id="serverLifecycleControls">')[1].split('</script>')[0];
+const nodes=new Map();
+const by=id=>{
+ if(!nodes.has(id))nodes.set(id,{addEventListener(){},style:{},setAttribute(){},removeAttribute(){}});
+ return nodes.get(id);
+};
+let reload=false,closed=false;
+const context={document:{getElementById:by,querySelectorAll:()=>[by('serverDialog')],addEventListener:(_,cb)=>cb()},
+ window:{confirm:()=>true,location:{reload:()=>{reload=true}},close(){closed=true;this.closed=true}},
+ Element:class {},setTimeout,clearTimeout,fetch:(url,opts)=>fetch(base+url,{...opts,headers:{...opts.headers,origin:base}})};
+runInNewContext(html.split('<head><script>')[1].split('</script>')[0],context);
+runInNewContext(controls,context);
+by('openServerControls').onclick();
+assert.match(by('serverDialog').style.cssText,/display:block/);
+await by('serverRestart').onclick();
+assert.ok(reload,by('serverProgress').textContent);
+const next=await (await fetch(base+'/api/app/status')).json();
+assert.notEqual(next.instanceId,status.instanceId);
+runInNewContext(controls,context);
+await by('serverStop').onclick();
+assert.ok(closed,by('serverProgress').textContent);
+await assert.rejects(fetch(base+'/api/app/status'));
+console.log('Packaged dashboard restart and stop passed against native OCC.app');

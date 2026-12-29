@@ -18,6 +18,18 @@ for(const [,file] of manifest.matchAll(/'([^']+)'/g)){
  let data=readFileSync(file);
  if(file.endsWith('.mjs'))data=String(data).replaceAll("'node:sqlite'","'./legacy/sqlite.mjs'");
  if(file.endsWith('.html'))data=String(data).replace('<head>',`<head><script>
+if(typeof AbortSignal!=='undefined'&&!AbortSignal.timeout&&typeof AbortController!=='undefined'){
+ AbortSignal.timeout=function(ms){var controller=new AbortController();setTimeout(function(){controller.abort()},ms);return controller.signal};
+}
+if(!Element.prototype.replaceChildren)Element.prototype.replaceChildren=function(){this.textContent='';this.append.apply(this,arguments)};
+document.addEventListener('DOMContentLoaded',function(){
+ document.querySelectorAll('dialog').forEach(function(d){
+  if(typeof d.showModal==='function')return;
+  d.style.display='none';
+  d.showModal=function(){d.setAttribute('open','');d.style.cssText='display:block;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;z-index:99999;max-height:90vh;overflow:auto;box-shadow:0 0 0 100vmax rgba(0,0,0,.7)';};
+  d.close=function(){d.removeAttribute('open');d.style.display='none';};
+ });
+});
 if(!Array.prototype.at)Object.defineProperty(Array.prototype,'at',{value:function(i){i=Math.trunc(i)||0;return this[i<0?this.length+i:i]}});
 if(!String.prototype.replaceAll)String.prototype.replaceAll=function(a,b){return this.split(a).join(b)};
 </script>`);

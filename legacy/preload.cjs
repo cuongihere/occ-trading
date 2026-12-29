@@ -1,3 +1,6 @@
+if(!Array.prototype.findLast)Object.defineProperty(Array.prototype,'findLast',{configurable:true,writable:true,value:function(predicate,context){
+ for(let i=this.length-1;i>=0;i--)if(predicate.call(context,this[i],i,this))return this[i];
+}});
 const fs=require('fs'),{syncBuiltinESMExports}=require('module');
 const original=fs.writeFileSync;
 fs.writeFileSync=function(path,data,options){

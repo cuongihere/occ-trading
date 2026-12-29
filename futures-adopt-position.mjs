@@ -1,5 +1,6 @@
 // Explicit per-symbol custody starts with the signed net position and trade cursor.
 // A position can have many opening orders. Its local reference never denotes a Binance order.
+import {continuationAlias} from './futures-continuation.mjs';
 import {currentWatchedEntries} from './futures-adopt-pending.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
@@ -132,7 +133,7 @@ export function adoptedProtectionPlan(s,entry){
   stepSize:s.filters.stepSize,tickSize:s.filters.tickSize,clientPrefix:entry.clientPrefix,
   adoptedPlan:{minQty:s.filters.minQty,quantities:adoption.quantities,stopPrice:adoption.stopPrice}},adoption.settings);
 }
-export async function adoptExchangePosition(s,{account,watch=[],assertCurrent=()=>{},explicit=false,allowRebase=false}={}){
+export async function adoptExchangePosition(s,{account,watch=[],assertCurrent=()=>{},explicit=false,allowRebase=false,continuation=null}={}){
  requireProof(s.busy&&s.environment==='production'&&s.api,'cần phiên đang xác minh AUTO');
  if(hasAdoptionTransfer(s))return resumeAdoptionTransfer(s,{assertCurrent});
  const disk=new ProtectionCheckpoint(s.protectionPath),cp=disk.load(),old=read(s.intentPath);
@@ -148,7 +149,7 @@ export async function adoptExchangePosition(s,{account,watch=[],assertCurrent=()
   s.observeExistingOnly=!s.armed;s.recoveryStatus='monitoring';
   return {status:'protected',orderId:saved.entry.orderId};
  }
- if(cp?.entry?.adoption&&cp.phase==='PROTECTED'){
+ if(!continuation&&cp?.entry?.adoption&&cp.phase==='PROTECTED'){
   const a=await freshAccount(s);
   try{
    const checked=await verifyAdoptedExposure(s,cp,a,{allowWatch:true,watch});
@@ -160,6 +161,7 @@ export async function adoptExchangePosition(s,{account,watch=[],assertCurrent=()
   }catch(error){if(!explicit||error.code!=='OCC_ADOPTION_EXTERNAL_FILL')throw error;}
  }
  const entry=await baseline(s,watch,assertCurrent);
+ if(continuation){entry.continuation=continuation;continuationAlias(s,entry.clientPrefix,continuation.root);}
  if(allowRebase&&cp?.phase==='PROTECTED'&&cp.entry.side===entry.side&&
     (cp.stop?.step||cp.entry.adoption?.stopPrice)){
   const prior=cp.stop.triggerPrice,base=liveTargets(entry.entryPrice,entry.side,entry.adoption.settings).stop;
@@ -240,6 +242,7 @@ async function rebaseTransfer(s,record,account,assertCurrent){
  const next=await baseline(s,watch,assertCurrent);
  requireProof(near(s,next.qty,Math.abs(signed))&&sign(next)===Math.sign(signed)&&sameTail(next.adoption.cursor,end),'vị thế lại thay đổi');
  next.adoption.settings=entry.adoption.settings;
+ if(entry.continuation){next.continuation=entry.continuation;continuationAlias(s,next.clientPrefix,entry.continuation.root);}
  if(!hasEntry&&!unallocated&&taken.every((q,i)=>q<=parts[i]+s.filters.stepSize*1e-6)){
   next.adoption.quantities=parts.map((q,i)=>Math.max(0,Number((q-taken[i]).toFixed(12))));
   const settled=new Set(entry.adoption.settledTargets||[]);
