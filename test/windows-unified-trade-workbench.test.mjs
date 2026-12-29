@@ -84,7 +84,7 @@ test('Trading core and native credential storage unchanged by unified dashboard'
  assert.match(build,/'BINANCE_UI_PREVIEW\.html'/);
  assert.match(build,/'OCC_COMPARE\.html'/);
  assert.match(server,/readVerifiedChartHistory/);
- assert.match(server,/portfolio\.handleSignal\('BTCUSDT',signal,\(\)=>feed\.generation===generation&&feed\.healthy\(\),/);
+ assert.match(server,/portfolio\.handleSignal\('BTCUSDT',executionSignal,\(\)=>feed\.generation===generation&&feed\.healthy\(\),/);
  assert.match(server,/req\.url==='\/binance'/);
 });
 

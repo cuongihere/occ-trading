@@ -1,3 +1,4 @@
+import {hasContinuation,recoverContinuation} from './futures-continuation.mjs';
 import {adoptedProtectionPlan,assertAdoptedBinding,isSameEntryRef,verifyAdoptedExposure,custodyAccount,onlyWatchedEntriesRemoved,unchangedAdoptionTail,hasAdoptionTransfer,resumeAdoptionTransfer} from './futures-adopt-position.mjs';
 // The caller serializes each symbol. Exchange reads bind every mutation to a
 // durable OCC entry. An absent order in the open list alone proves nothing.
@@ -446,6 +447,7 @@ export function installAutoReconcile(BrowserFutures){
   this.busy=true;this.lastRecoveryCheck=Date.now();
   let idle=false;
   try{
+   if(hasContinuation(this))return await recoverContinuation(this);
    if(hasAdoptionTransfer(this))return await resumeAdoptionTransfer(this);
    let intent=readReversalIntent(this);
    if(this.hasPendingStepStop()){

@@ -1,3 +1,4 @@
+import {hasContinuation} from './futures-continuation.mjs';
 // Explicit opt-in for one symbol. Signal dispatch still requires a live feed,
 // the normal sizing preflight and a new signal detected after arming.
 import {adoptExchangePosition,hasAdoptionTransfer} from './futures-adopt-position.mjs';
@@ -47,7 +48,7 @@ export async function activateSymbol(s,{assertCurrent,marketReady,quote}){
   }finally{s.busy=false;}
   assertCurrent();
  }
- const local=!!(s.pendingLimit||s.activeProtection||s.previousProtection||s.halted||s.hasPendingStepStop()||hasAdoptionTransfer(s));
+ const local=!!(hasContinuation(s)||s.pendingLimit||s.activeProtection||s.previousProtection||s.halted||s.hasPendingStepStop()||hasAdoptionTransfer(s));
  let native=null,retireFlat=false;
  if(local){
   try{native=await s.autoReconcile();}
