@@ -86,10 +86,13 @@ function money(x){const b=document.createElement('b');b.textContent=fmt(x);b.cla
 const rate=(wins,total)=>total?fmt(wins*100/total)+'%':'—';
 function compare(){
  $('compare').hidden=!saved.length;
- table('saved',['Bộ','Thời gian VN','Vốn','Ký quỹ','SL %','TP','Tiếp diễn','Lệnh','Thắng','Lãi ròng','ROI','Sụt giảm'],saved.map(({x,net,dd,total,wins},i)=>{
+ table('saved',['Bộ','Giao dịch thật','Thời gian VN','Vốn','Ký quỹ','SL %','TP','Tiếp diễn','Lệnh','Thắng','Lãi ròng','ROI','Sụt giảm'],saved.map(({x,net,dd,total,wins},i)=>{
   const c=x.config,b=document.createElement('button');b.textContent='#'+(saved.length-i)+' · '+x.symbol;
   b.onclick=()=>{if(worker)return;load({...x,...c});message('Đã nạp cấu hình. Kỳ nhanh tính lại đến hiện tại.');window.scrollTo(0,0);};
-  return [b,stamp(x.start)+' → '+stamp(x.end),fmt(x.capital),c.marginUSDT+' × '+c.leverage,c.slPercent,[c.tp1Val,c.tp2Val,c.tp3Val].join('/')+(c.tpMode==='Percent'?'%':' điểm'),c.continuationEnabled?'Bật':'Tắt',total,rate(wins,total),money(net),fmt(net*100/x.capital)+'%',fmt(dd)+'%'];
+  const apply=document.createElement('button');
+  apply.textContent='Nạp vào giao dịch';apply.className='up';
+  apply.onclick=()=>reviewLive(x,b.textContent);
+  return [b,apply,stamp(x.start)+' → '+stamp(x.end),fmt(x.capital),c.marginUSDT+' × '+c.leverage,c.slPercent,[c.tp1Val,c.tp2Val,c.tp3Val].join('/')+(c.tpMode==='Percent'?'%':' điểm'),c.continuationEnabled?'Bật':'Tắt',total,rate(wins,total),money(net),fmt(net*100/x.capital)+'%',fmt(dd)+'%'];
  }));
 }
 compare();
@@ -153,4 +156,55 @@ function render(x){
  table('trades',['Mở','Đóng','Chiều','Giá vốn cuối','Giá thoát cuối','Lần thêm','Lý do','Ròng USDT'],a.slice().reverse().map(z=>[stamp(z.start),stamp(z.t),z.side,price(z.entry),price(z.fill),z.adds,z.type,money(z.pnl)]));
  table('events',['Giờ VN','Chiều','Sự kiện','Giá','Khối lượng','SL','Ròng USDT'],r.events.slice().reverse().map(z=>[stamp(z.t),z.side,z.type,price(z.price),z.qty,price(z.stop),money(z.pnl)]));
  $('report').hidden=false;
+}
+
+// Bind the target to the immutable run, never to the editable backtest form.
+const dialog=$('liveDialog'),confirmLive=$('confirmLive'),dismiss=$('dismiss');
+let reviewId=0;
+dismiss.onclick=()=>dialog.close();
+dialog.oncancel=e=>{if(dismiss.disabled)e.preventDefault();};
+function note(text,error=false){
+ $('liveNote').textContent=text;$('liveNote').className=error?'down':'up';
+}
+function display(k,v){
+ if(typeof v==='boolean')return v?'Bật':'Tắt';
+ return fields[k]?.[1]?.[v]??String(v);
+}
+async function reviewLive(x,name){
+ const id=++reviewId,symbol=x.symbol,keys=Object.keys(defaultLiveConfig);
+ $('liveTitle').textContent='Nạp cấu hình thật · '+symbol;
+ $('sourceRun').textContent=name+' · '+stamp(x.start)+' → '+stamp(x.end);
+ $('diff').replaceChildren();dismiss.disabled=false;dismiss.textContent='Hủy';
+ confirmLive.disabled=true;confirmLive.textContent='Lưu cho '+symbol;
+ note('Đang kiểm tra '+symbol+'…');dialog.showModal();
+ try{
+  const config=Object.fromEntries(keys.map(k=>[k,x.config[k]]));
+  if(keys.some(k=>typeof config[k]!==typeof defaultLiveConfig[k]))throw Error('Bộ test thiếu dữ liệu. Hãy chạy lại.');
+  const data=await (await fetch('/api/unified/status',{cache:'no-store'})).json();
+  if(id!==reviewId||!dialog.open)return;
+  const row=data.rows.find(r=>r.symbol===symbol);
+  if(!row?.config)throw Error('Hãy thêm '+symbol+' trong tab Giao dịch trước khi nạp.');
+  const expected={...defaultLiveConfig,...row.config};
+  const changed=keys.filter(k=>expected[k]!==config[k]);
+  table('diff',['Thông số','Đang lưu','Bộ test'],changed.map(k=>[labels[k],display(k,expected[k]),display(k,config[k])]));
+  if(!changed.length){note('Cấu hình '+symbol+' đã trùng khớp.');return;}
+  if(row.armed||row.autoRequested)throw Error('Hãy tắt AUTO của '+symbol+' trước khi nạp.');
+  if(row.busy||row.protectedPosition||row.pendingLimit||row.continuation?.pending)throw Error(symbol+' đang bận hoặc còn lệnh. Hãy đối soát.');
+  note('Kiểm tra '+changed.length+' thay đổi trước khi lưu.');
+  confirmLive.disabled=false;
+  confirmLive.onclick=async()=>{
+   confirmLive.disabled=true;dismiss.disabled=true;note('Đang lưu…');
+   try{
+    const response=await fetch('/control/unified/backtest-config',{method:'POST',
+     headers:{'Content-Type':'application/json','x-occ-local':'1'},
+     body:JSON.stringify({symbol,config,expected,confirmation:'APPLY_'+symbol})});
+    const {ok,error,result}=await response.json();
+    if(!response.ok||!ok)throw Error(error||'Không xác nhận được kết quả lưu.');
+    if(result?.symbol!==symbol||keys.some(k=>result.config?.[k]!==config[k]))throw Error('Hãy kiểm tra lại cấu hình trong tab Giao dịch.');
+    try{localStorage.setItem('occ.backtest.applied',symbol+':'+Date.now());}catch{}
+    note('Đã lưu cho '+symbol+' · AUTO OFF. Kiểm tra đòn bẩy trước khi bật AUTO.');
+   }catch(e){note(e.message,true);}
+   finally{dismiss.disabled=false;dismiss.textContent='Đóng';}
+  };
+ }catch(e){if(id===reviewId)note(e.message,true);}
 }

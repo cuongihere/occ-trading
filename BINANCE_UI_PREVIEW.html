@@ -1373,6 +1373,12 @@ function config(){return {side:$('side').value,marginUSDT:val('marginUSDT'),leve
  continuationEnabled:$('continuationEnabled').checked,continuationMarginUSDT:$('continuationMarginUSDT').value.trim().replace(',','.'),continuationMaxAdds:$('continuationMaxAdds').value,
  entryMode:$('entryMode').value,limitBasis:$('limitBasis').value,
  limitOffsetPct:val('limitOffsetPct'),limitWaitSeconds:val('limitWaitSeconds')};}
+if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('storage',event=>{
+ if(event.key!=='occ.backtest.applied'||!event.newValue?.startsWith('BTCUSDT:'))return;
+ clearTimeout(saveTimer);editingUntil=0;setupLoaded=false;
+ $('settingStatus').textContent='Đã nạp từ Backtest';
+ refreshLive();
+});
 function applyConfig(c){
  for(const [id,value] of Object.entries({side:c.side,marginUSDT:c.marginUSDT,leverage:c.leverage,
  continuationMarginUSDT:c.continuationMarginUSDT??20,continuationMaxAdds:c.continuationMaxAdds??2,
@@ -2420,6 +2426,10 @@ const unifiedUI=(()=>{
   }catch(e){if(symbol!==selected||readId!==positionReadId)return;analysis=null;el('altPositionSection').dataset.positionState='unknown';el('altOrderLevels').replaceChildren();el('altCurrentStatus').textContent='Chưa xác minh được vị thế Binance';msg('Không xác minh được vị thế '+symbol+': '+e.message);
    setAltManualButtons();}
  }
+ if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('storage',event=>{
+  if(event.key==='occ.backtest.applied'&&event.newValue?.startsWith(selected+':')&&el('coinSettingsDialog').open)
+   el('coinSettingsDialog').close();
+ });
  function fillCoinConfig(cfg){
   const map={coinMargin:'marginUSDT',coinLeverage:'leverage',coinSide:'side',
    coinEntryMode:'entryMode',coinSl:'slPercent',coinTpMode:'tpMode',

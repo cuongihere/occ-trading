@@ -210,3 +210,23 @@ test('Full per-symbol form accepts and persists comma SL buffer without changing
  assert.throws(()=>p.configure('ETHUSDT',{unknownSetting:1}),/trường/);
  assert.equal(eth.config.stepStopBufferPct,.2);
 });
+test('Backtest applies only the reviewed symbol and settings, never activates AUTO',async t=>{
+ const {p,btc,dir}=fixture(t);await p.add('ETHUSDT');
+ const eth=p.get('ETHUSDT'),original={...btc.config};
+ const payload={confirmation:'APPLY_ETHUSDT',expected:{...eth.config},config:{...eth.config,marginUSDT:250,stepStopEnabled:true,stepStopBufferPct:.2,continuationEnabled:true}};
+ assert.throws(()=>p.applyBacktest('BTCUSDT',payload),/sai mã/);
+ assert.throws(()=>p.applyBacktest('ETHUSDT',{...payload,config:{...payload.config,capital:10}}),/thông số/);
+ for(const [key,val] of [['autoEnableRequest',{}],['armed',true],['busy',true],['pendingLimit',{}],['account',{positionBTC:1,openOrders:0,openAlgos:0}]]){
+  const prior=eth[key];eth[key]=val;
+  assert.throws(()=>p.applyBacktest('ETHUSDT',payload),/AUTO|đối soát/);
+  eth[key]=prior;
+ }
+ assert.deepEqual(eth.config,payload.expected);
+ p.applyBacktest('ETHUSDT',payload);
+ assert.deepEqual(JSON.parse(readFileSync(eth.path)),payload.config);
+ assert.throws(()=>p.applyBacktest('ETHUSDT',payload),/vừa thay đổi/);
+ assert.deepEqual(btc.config,original);
+ assert.ok(!eth.armed&&!eth.autoEnableRequest);
+ p.applyBacktest('BTCUSDT',{...payload,confirmation:'APPLY_BTCUSDT',expected:original});
+ assert.deepEqual(btc.config,payload.config);assert.ok(!btc.armed);
+});

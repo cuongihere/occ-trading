@@ -10,7 +10,7 @@ import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {EntryComparisonMarket} from './entry-comparison-market.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
-import {validateLiveConfig} from './futures-sizing.mjs';
+import {defaultLiveConfig,validateLiveConfig} from './futures-sizing.mjs';
 import {LiveStatsLedger,listOCCLedgers} from './binance-live-stats.mjs';
 import {activateSymbol,maintainAdoptedOrders} from './futures-symbol-auto.mjs';
 import {syncOCCPnlHistory} from './futures-live-history.mjs';
@@ -328,6 +328,29 @@ export class UnifiedPortfolio{
   if(!yes)this.get(symbol).disarm();
   this.log(symbol,'AUTO_SELECTED',yes?'Đã chọn cho AUTO tổng':'Bỏ chọn AUTO; bảo vệ SL/TP giữ nguyên');
   return this.status();
+ }
+ applyBacktest(symbol,{confirmation,config,expected},btcPrice){
+  const s=this.get(symbol);
+  if(!s||confirmation!=='APPLY_'+symbol)throw Error('Xác nhận sai mã giao dịch');
+  if(s.armed||s.autoEnableRequest)throw Error('Tắt AUTO và hủy yêu cầu AUTO đang chờ của '+symbol+' trước khi nạp');
+  const a=s.account;
+  if(s.busy||s.activeProtection||s.previousProtection||s.pendingLimit||
+    (a&&[a.positionBTC,a.openOrders,a.openAlgos].some(v=>Number(v)!==0)))
+   throw Error(symbol+' đang bận hoặc còn vị thế/lệnh. Hãy đối soát trước khi nạp.');
+  const keys=Object.keys(defaultLiveConfig);
+  if(!config||Object.keys(config).length!==keys.length||
+     keys.some(k=>!Object.hasOwn(config,k)||typeof config[k]!==typeof defaultLiveConfig[k]))
+   throw Error('Bộ test thiếu hoặc sai thông số OCC');
+  const current={...defaultLiveConfig,...s.config};
+  if(keys.some(k=>current[k]!==expected?.[k]))throw Error('Cấu hình vừa thay đổi. Mở lại để kiểm tra.');
+  const next=validateLiveConfig(config);
+  if(symbol==='BTCUSDT'){
+   const preview=s.sizingPreview(next,btcPrice);
+   if(preview.status==='invalid')throw Error(preview.message);
+  }
+  s.saveConfig(next);
+  this.log(symbol,'CONFIG_SAVED','Đã nạp cấu hình OCC từ Backtest · AUTO OFF');
+  return {symbol,config:s.config};
  }
  configure(symbol,config){
   const s=this.get(symbol);

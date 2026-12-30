@@ -12,6 +12,7 @@ button{width:auto;cursor:pointer;background:#203247;padding:8px 14px}button:hove
 strong{display:block;font-size:20px}.scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;white-space:nowrap}
 td,th{padding:8px 12px;text-align:right;border-bottom:1px solid #253445}th{position:sticky;top:0;background:#19293a}td:first-child,th:first-child{text-align:left}
 svg{width:100%;display:block;background:#09131e;border-radius:6px}summary{cursor:pointer;font-weight:600}#msg{overflow-wrap:anywhere}fieldset{border:0;padding:0;margin:0;min-width:0}
+dialog{background:#111c28;color:#e6eef8;border:1px solid #365067;border-radius:12px;width:min(560px,94vw)}dialog::backdrop{background:#020811cc}dialog .scroll{max-height:48vh}#confirmLive{background:#84efbf;color:#07251c;font-weight:bold}#liveNote{display:block;margin:10px 0}
 </style>
 <header><h1>OCC / Backtest <small>USDⓈ-M · M15</small></h1><b>Mô phỏng · Không gửi lệnh</b></header>
 <form id="form"><fieldset id="settings">
@@ -22,7 +23,13 @@ svg{width:100%;display:block;background:#09131e;border-radius:6px}summary{cursor
 <p>Giờ Việt Nam · Ngày kết thúc được tính hết ngày. Kỳ nhanh kết thúc ở nến M15 vừa đóng. Phí và trượt giá là giả định mỗi lần khớp.</p>
 <button id="run">Chạy Backtest</button></section></fieldset></form>
 <div class="row"><button id="cancel" hidden>Dừng test</button><output id="msg" role="status">Nhập mã hoặc sao chép thông số đã lưu.</output></div>
-<section id="compare" hidden><h2>So sánh các lần chạy</h2><p>Lưu tối đa 20 bộ gần nhất trong trình duyệt. Chọn một bộ để nạp lại thông số rồi chạy lại.</p><div class="scroll" id="saved"></div></section>
+<section id="compare" hidden><h2>So sánh các lần chạy</h2><p>Lưu tối đa 20 bộ gần nhất trong trình duyệt. Bấm tên bộ để thử lại. Bấm “Nạp vào giao dịch” để xem và lưu cấu hình cho đúng mã.</p><div class="scroll" id="saved"></div></section>
+<dialog id="liveDialog" aria-labelledby="liveTitle">
+<h2 id="liveTitle"></h2><p id="sourceRun"></p>
+<p>Chỉ lưu thông số OCC trong app. Vốn test, phí, trượt giá và funding không được chuyển. Không bật AUTO, đổi đòn bẩy trên Binance hay gửi lệnh.</p>
+<div class="scroll" id="diff"></div><output id="liveNote" role="status"></output>
+<div class="row"><button id="dismiss" autofocus>Hủy</button><button id="confirmLive" disabled>Xác nhận lưu</button></div>
+</dialog>
 <div id="report" hidden>
 <section><h2 id="title"></h2><div id="stats" class="grid"></div><details><summary>Cấu hình đã chạy</summary><div class="grid" id="snapshot"></div></details></section>
 <section><h2>Vốn theo giá thị trường · USDT</h2><div id="equity"></div><h2>Sụt giảm từ đỉnh · %</h2><div id="draw"></div></section>

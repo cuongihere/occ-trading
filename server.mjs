@@ -256,6 +256,11 @@ async function handleRequest(req,res){
     if(action==='add')result=await portfolio.add(symbol);
     else if(action==='remove')result=await portfolio.remove(symbol);
     else if(action==='select')result=portfolio.select(symbol,p.enabled);
+    else if(action==='backtest-config'){
+     if(p.symbol!==symbol)throw Error('Cần mã chính xác từ Backtest');
+     const price=symbol==='BTCUSDT'?btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}).lastPrice:null;
+     result=portfolio.applyBacktest(symbol,p,price);
+    }
     else if(action==='config')result=portfolio.configure(symbol,p.config);
     else if(action==='on'){
      const price=symbol==='BTCUSDT'?
