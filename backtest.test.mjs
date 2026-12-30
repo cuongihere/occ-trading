@@ -116,3 +116,66 @@ test('Shared account reserves margin before simultaneous signals and reconciles 
  const both=portfolio([x,y].map(z=>({...z,capital:1000})));
  assert.equal(both.maxMargin,200);assert.equal(both.net,simulate(x).net*2);
 });
+
+import {sidewayFilter,settings,summary} from './backtest-sideway.mjs';
+function filterFixture(options,config={}){
+ const f=sidewayFilter(options,{...defaultLiveConfig,...config});
+ let t=0,trend=null;
+ function bar(close,side,high=close,low=close,kind='CROSS'){
+  if(side&&kind==='CROSS')trend=side;
+  return f.observe({close,high,low,closeTime:(++t)*M15-1},side?{side,kind}:null,trend);
+ }
+ return {bar,f};
+}
+test('Sideway: separated crosses, fixed wick range, continuation suppressed and latest direction released once',()=>{
+ const {bar,f}=filterFixture({cluster:true});
+ bar(100,'LONG',120,80);
+ for(let i=0;i<10;i++)bar(100.1);
+ bar(99.9,'SHORT',100.2,99.8);
+ for(let i=0;i<7;i++)bar(99.95);
+ assert.equal(bar(100,'LONG'),null);
+ const z=f.stats().zones[0];assert.equal(z.high,100.2);assert.equal(z.low,99.8);
+ assert.equal(bar(100,'LONG',104,99,'CONTINUATION'),null);
+ assert.equal(bar(99.9,'SHORT'),null);
+ assert.equal(bar(99.75),null);
+ assert.equal(bar(99.6).side,'SHORT');assert.equal(bar(99.5),null);
+ assert.equal(z.high,100.2);assert.equal(z.low,99.8);
+ assert.equal(f.stats().blocked,3);assert.equal(f.stats().breakouts,1);
+});
+test('Sideway: TP1 uses only following bars, honors points and resets on a touch',()=>{
+ const {bar,f}=filterFixture({missed:true,missCount:2},{tpMode:'Points',tp1Val:2});
+ bar(10,'LONG',18,7);
+ bar(10,'SHORT',12,10);
+ assert.equal(bar(10,'LONG').side,'LONG');
+ assert.equal(bar(10,'SHORT'),null);
+ assert.equal(f.stats().zones.length,1);
+});
+test('Sideway: no memory waits for a fresh cross, large favorable movement disarms clustering',()=>{
+ const {bar,f}=filterFixture({cluster:true,remember:false});
+ bar(100,'LONG');bar(100,'SHORT',102,100);
+ assert.equal(bar(100,'LONG').side,'LONG');
+ assert.equal(f.stats().zones.length,0);
+ assert.equal(bar(100,'SHORT'),null);
+ assert.equal(bar(99),null);assert.equal(bar(101,'LONG').side,'LONG');
+ assert.throws(()=>settings({missCount:1}));
+});
+test('Sideway: keep protective stop during lock then enter on confirmed breakout after SL',()=>{
+ const x=sample();x.config.reverseOnSignal=true;x.config.slPercent=.5;
+ x.minutes=Array.from({length:90},(_,i)=>[10*H4+i*60000,100,100,100,100]);
+ x.minutes[48][2]=101;
+ for(let i=60;i<90;i++)x.minutes[i].splice(1,4,101,101,101,101);
+ function engine(){
+  let n=0;
+  return {...signals(),history:[],onCandle(){
+   const side=['LONG','SHORT','LONG'][n++];
+   this.history.push({openSeries:100,closeSeries:side==='SHORT'?99:101});
+   return side?{side}:null;
+  }};
+ }
+ const before=simulate(x,engine());
+ assert.deepEqual(simulate({...x,sideway:{cluster:false,missed:false}},engine()),before);
+ const r=simulate({...x,sideway:{cluster:true}},engine());
+ assert.equal(summary(before).reversals,2);assert.equal(summary(r).reversals,1);
+ assert.equal(r.trades[1].type,'SL');assert.equal(r.trades[2].start,x.minutes[75][0]);
+ assert.equal(r.trades[2].side,'LONG');
+});

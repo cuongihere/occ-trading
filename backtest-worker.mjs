@@ -1,3 +1,4 @@
+import {enabled,summary} from './backtest-sideway.mjs';
 import {cached,trim} from './backtest-cache.mjs';
 import {universe,metrics} from './backtest-scan.mjs';
 import {simulate,portfolio} from './backtest.mjs';
@@ -61,10 +62,10 @@ async function scan(x){
  const check=!x.coarse&&x.holdout?await history({...x,start:end}):null;
  if(x.useFunding&&(!data.funding.length||(check&&!check.funding.length)))throw Error('Thiếu funding');
  const rows=[],errors=[];
- for(const [i,{name,config}] of x.configs.entries()){
+ for(const [i,{name,config,sideway}] of x.configs.entries()){
   try{
-   const train=metrics(simulate({...data,config}),x);
-   const test=check?metrics(simulate({...check,config}),x):null;
+   const train=metrics(simulate({...data,config,sideway}),x);
+   const test=check?metrics(simulate({...check,config,sideway}),x):null;
    rows.push({...train,symbol:x.symbol,i,test});
   }catch(e){errors.push(name+' · '+e.message);}
  }
@@ -89,6 +90,7 @@ self.onmessage=async({data:x})=>{
   }
   const data=await history(x);
   postMessage({progress:'Mô phỏng OCC…'});
-  postMessage({result:simulate(data),fundingCount:data.funding.length});
+  const baseline=enabled(x.sideway)?summary(simulate({...data,sideway:null})):null;
+  postMessage({result:simulate(data),baseline,fundingCount:data.funding.length});
  }catch(e){postMessage({error:e.message});}
 };

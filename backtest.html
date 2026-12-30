@@ -29,6 +29,12 @@ progress{width:100%;accent-color:#84efbf}#ranking td:first-child{position:sticky
 <p id="basketHint" hidden>Nhập 2–10 mã theo thứ tự ưu tiên khi cùng có tín hiệu. Dùng chung vốn, một bộ OCC và các lệnh ký quỹ cô lập. Giới hạn 1,6 triệu nến M1 mỗi lần.</p>
 </div>
 <details open><summary>Thông số OCC</summary><div id="params" class="grid"></div></details>
+<details open><summary>Lọc Sideway · Chỉ dùng Backtest</summary>
+<div class="row"><button type="button" id="anti">Thử đảo chiều ON + lọc Sideway</button><button type="button" id="unfilter">Tắt bộ lọc</button></div>
+<div id="noise" class="grid"></div>
+<p>Mỗi tiêu chí bật có thể kích hoạt vùng chờ riêng. Giá giao cắt lấy theo đóng M15. Đo mức đi thuận chiều tới giao cắt kế tiếp, kể cả khi lệnh đã SL. TP1 tính từ giá tín hiệu.</p>
+<p>Trong vùng, giữ SL/TP và dời SL, chặn mở mới, đảo chiều và vào thêm. Chờ đóng M15 vượt đỉnh/đáy cố định cộng đệm. Bật ghi nhớ để dùng hướng OCC mới nhất khi phá vùng, kể cả sau SL. Tắt ghi nhớ để yêu cầu giao cắt mới.</p>
+</details>
 <details><summary>Chi phí và rủi ro</summary><div id="cost" class="grid"></div></details>
 <p>Giờ Việt Nam · Ngày kết thúc được tính hết ngày. Kỳ nhanh kết thúc ở nến M15 vừa đóng. Phí và trượt giá là giả định mỗi lần khớp.</p>
 <button id="run">Chạy Backtest</button></section></fieldset></form>
@@ -54,6 +60,8 @@ progress{width:100%;accent-color:#84efbf}#ranking td:first-child{position:sticky
 </dialog>
 <div id="report" hidden>
 <section><h2 id="title"></h2><div id="stats" class="grid"></div><details><summary>Cấu hình đã chạy</summary><div class="grid" id="snapshot"></div></details></section>
+<section id="sideReport" hidden><h2>So với cùng cấu hình khi tắt lọc</h2>
+<div class="scroll" id="pair"></div><p id="zonesNote"></p><div id="zones" class="scroll"></div></section>
 <section><h2>Vốn theo giá thị trường · USDT</h2><div id="equity"></div><h2>Sụt giảm từ đỉnh · %</h2><div id="draw"></div></section>
 <section><div class="row"><h2>Nến M15 và điểm khớp</h2><button id="prev">← Trước</button><button id="next">Sau →</button><small id="range"></small></div><div id="chart"></div><small>Di chuột để xem chi tiết. Mở / Thêm / TP / SL theo giá mô phỏng.</small></section>
 <section><div class="row"><h2>Lãi lỗ theo kỳ · USDT</h2><button id="daily">Ngày</button><button id="monthly">Tháng</button></div><div id="period" class="scroll"></div></section>

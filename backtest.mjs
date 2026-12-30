@@ -1,13 +1,15 @@
+import {enabled,sidewayFilter} from './backtest-sideway.mjs';
 import {OCCSignalEngine,M15} from './occ-signal-engine.mjs';
 import {validateLiveConfig,liveTargets,bufferedEntryStop,roundTick,floorStep,splitTakeProfitLots} from './futures-sizing.mjs';
 
 export function simulate(input,engine){return replay(input,engine).next().value;}
-function* replay({symbol,shared,coarse=false,config,capital,fee,slip,maintenance,filters,h4,warm,minutes,funding=[]},engine=new OCCSignalEngine({symbol})){
+function* replay({symbol,sideway,shared,coarse=false,config,capital,fee,slip,maintenance,filters,h4,warm,minutes,funding=[]},engine=new OCCSignalEngine({symbol})){
  const dt=coarse?M15:60000,stride=M15/dt;
  const c=validateLiveConfig(config),{tick,step,minQty,maxQty,minNotional}=filters;
  if(![capital,tick,step,minQty,maxQty,minNotional].every(x=>Number.isFinite(x)&&x>0)||
  ![fee,slip,maintenance].every(x=>Number.isFinite(x)&&x>=0&&x<10)||!minutes.length||minutes[0][0]%M15||minutes.length%stride)throw Error('Kiểm tra vốn, phí, dữ liệu và bước giá');
  if(!(c.tp1Val<c.tp2Val&&c.tp2Val<c.tp3Val))throw Error('Cần TP1 < TP2 < TP3');
+ const gate=enabled(sideway)?sidewayFilter(sideway,c):null;
  const start=minutes[0][0];
  engine.warmup(h4,warm,start);engine.setHealthy(true);engine.setRunning(true);
  let cash=capital,peak=cash,dd=0,fees=0,carry=0,skipped=0,expired=0,adds=0,fi=0;
@@ -118,6 +120,15 @@ function* replay({symbol,shared,coarse=false,config,capital,fee,slip,maintenance
   if(i%stride===stride-1){
    Object.assign(bar,{high:hi,low:lo,close});
    signal=engine.onCandle(bar,{live:true,observedAt:t+dt})||engine.continuationSignal;
+   if(gate){
+    const band=engine.history?.at(-1);
+    if(band){
+     bar.occMid=(band.openSeries+band.closeSeries)/2;
+     bar.trigger=bar.close-8*(band.closeSeries-band.openSeries);
+    }
+    const trend=band?(band.closeSeries>band.openSeries?'LONG':band.closeSeries<band.openSeries?'SHORT':null):signal?.side;
+    signal=gate.observe(bar,signal,trend);
+   }
    bars.push(bar);curve.push({t:t+dt-60000,equity,dd:100*(peak-equity)/peak});
   }
  }
@@ -125,7 +136,7 @@ function* replay({symbol,shared,coarse=false,config,capital,fee,slip,maintenance
  const sum=a=>a.reduce((n,x)=>n+x.pnl,0);
  let streak=0,maxLoss=0;
  for(const x of trades){streak=x.pnl<0?streak+1:0;maxLoss=Math.max(maxLoss,streak);}
- return {cash,net:cash-capital,dd,fees,carry,skipped,expired,adds,trades,events,bars,curve,maxLoss,wins:wins.length,losses:losses.length,pf:losses.length?-sum(wins)/sum(losses):null};
+ return {filter:gate?.stats(),cash,net:cash-capital,dd,fees,carry,skipped,expired,adds,trades,events,bars,curve,maxLoss,wins:wins.length,losses:losses.length,pf:losses.length?-sum(wins)/sum(losses):null};
 }
 
 // All markets first mark at the same open. New orders share free margin
@@ -152,7 +163,7 @@ export function portfolio(inputs){
  }
  const rows=streams.map((s,j)=>{
   const r=s.next().value;
-  return {symbol:inputs[j].symbol,net:r.net,skipped:r.skipped,total:r.trades.length,fees:r.fees,carry:r.carry};
+  return {symbol:inputs[j].symbol,blocked:r.filter?.blocked||0,net:r.net,skipped:r.skipped,total:r.trades.length,fees:r.fees,carry:r.carry};
  });
  return {net:equity-capital,dd,maxMargin,lowest,rows,curve};
 }

@@ -21,7 +21,7 @@ export function metrics(r,x){
  const pf=r.pf??(r.wins?Infinity:0);
  const raw=25*positive/vals.length+20*clip(1-r.dd/30)+15*clip((pf-1)/1.0)+15*clip(mean/5)+15*clip(mean/(sd+1))+5*clip(1-r.maxLoss/10)+5*clip(total/100);
  const score=liquid||roi<=0?0:Math.round(raw*Math.min(1,Math.sqrt(total/30)));
- return {net:r.net,roi,dd:r.dd,total,wins:r.wins,months,positive,pf,score,liquid,streak:r.maxLoss};
+ return {blocked:r.filter?.blocked||0,sl:r.trades.filter(t=>t.type==='SL').length,reversals:r.trades.filter(t=>t.type==='Đảo chiều').length,net:r.net,roi,dd:r.dd,total,wins:r.wins,months,positive,pf,score,liquid,streak:r.maxLoss};
 }
 export function shortlist(rows,n){
  const sorted=rows.filter(r=>r.total>0).sort((a,b)=>b.score-a.score||b.roi-a.roi);

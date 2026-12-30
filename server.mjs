@@ -369,7 +369,7 @@ async function handleRequest(req,res){
  if(req.url==='/api/backtests'){
   res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(historyStore().list()));
  }
- if(req.url==='/backtest'||['backtest-scan','backtest-cache','backtest-ui','backtest-worker','backtest','occ-signal-engine','occ-continuation','futures-sizing'].some(name=>req.url==='/bt/'+name+'.mjs')){
+ if(req.url==='/backtest'||['backtest-sideway','backtest-scan','backtest-cache','backtest-ui','backtest-worker','backtest','occ-signal-engine','occ-continuation','futures-sizing'].some(name=>req.url==='/bt/'+name+'.mjs')){
   const html=req.url==='/backtest';
   res.setHeader('Content-Type',html?'text/html;charset=utf-8':'text/javascript;charset=utf-8');
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://fapi.binance.com");

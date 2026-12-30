@@ -1,3 +1,4 @@
+import {defaults,enabled,settings,summary} from './backtest-sideway.mjs';
 import {checkpoint,job,trim} from './backtest-cache.mjs';
 import {shortlist} from './backtest-scan.mjs';
 import {defaultLiveConfig,validateLiveConfig} from './futures-sizing.mjs';
@@ -28,12 +29,19 @@ const fields={
  limitBasis:['Mốc LIMIT',{OCC_TRIGGER:'Giá kích hoạt',M15_CLOSE:'Đóng M15',OCC_CROSS:'Giao cắt'}],limitOffsetPct:['Lệch LIMIT (%)'],limitWaitSeconds:['Chờ LIMIT (giây)']};
 for(const [k,[label,opts]] of Object.entries(fields))field('params',k,label,defaultLiveConfig[k],opts);
 for(const args of [['fee','Phí mỗi chiều (%)',0.05],['slip','Trượt MARKET (%)',0.02],['maintenance','Ký quỹ duy trì (%)',0.5],['useFunding','Funding lịch sử',true]])field('cost',...args);
+const noiseLabels={cluster:'Lọc cụm giao cắt',crossCount:'Số giao cắt (3–10)',spreadPct:'Biên giá giao cắt tối đa (%)',excursionPct:'Đi thuận tối đa mỗi nhịp (%)',missed:'Lọc chuỗi trượt TP1',missCount:'Số nhịp trượt (2–10)',remember:'Ghi nhớ hướng OCC',breakPct:'Đệm phá vùng (%)'};
+for(const [k,label] of Object.entries(noiseLabels))field('noise',k,label,defaults[k]);
+$('anti').onclick=()=>{
+ for(const k of ['reverseOnSignal','cluster','missed','remember'])$(k).value='true';
+ message('Đảo chiều ON · Lọc cả hai tiêu chí. Chỉ áp dụng cho mô phỏng.');
+};
+$('unfilter').onclick=()=>{$('cluster').value=$('missed').value='false';};
 const read=k=>types[k]==='boolean'?$(k).value==='true':types[k]==='number'?Number($(k).value.replace(',','.')):$(k).value;
 function symbol(){
  const s=$('symbol').value.trim().toUpperCase();
  return $('symbol').value=s.endsWith('USDT')?s:s+'USDT';
 }
-function load(o){for(const k of Object.keys(labels))if(o[k]!=null)$(k).value=o[k];dates();}
+function load(o){o={...o,...defaults,...o.sideway};for(const k of Object.keys(labels))if(o[k]!=null)$(k).value=o[k];dates();}
 function message(s,bad=false){$('msg').textContent=s;$('msg').className=bad?'down':'';}
 $('copy').onclick=async()=>{
  const s=symbol();
@@ -57,7 +65,7 @@ $('form').onsubmit=e=>{
  const config=Object.fromEntries(Object.keys(fields).map(k=>[k,read(k)]));
  const x={symbol:s,start,end,days,from:read('from'),to:read('to'),config,capital:read('capital'),fee:read('fee'),slip:read('slip'),maintenance:read('maintenance'),useFunding:read('useFunding')};
  if(!(x.capital>0&&end>start&&end<=Date.now()&&end-start<=366*day))return message('Kiểm tra vốn và ngày kết thúc. Chọn hôm qua hoặc sớm hơn.',true);
- try{validateLiveConfig(config);}catch(e){return message(e.message,true);}
+ try{validateLiveConfig(config);x.sideway=settings(Object.fromEntries(Object.keys(defaults).map(k=>[k,read(k)])));}catch(e){return message(e.message,true);}
  if(!(config.tp1Val<config.tp2Val&&config.tp2Val<config.tp3Val))return message('Cần TP1 < TP2 < TP3',true);
  if(mode!=='single')return research(x);
  runSingle(x);
@@ -77,7 +85,7 @@ function runSingle(x){
 
   message(x.useFunding?'Hoàn tất · '+data.fundingCount+' kỳ funding'+(!data.fundingCount?' · Không có dữ liệu funding':''):'Hoàn tất · Đã bỏ qua funding');
   storeRun(x,{net:r.net,dd:r.dd,total:r.trades.length,wins:r.wins});
-  render(x);
+  render(x,data.baseline);
  };
  worker.postMessage(x);
 };
@@ -99,6 +107,7 @@ function compare(){
   b.onclick=()=>{if(worker)return;modeTo('single');load({...x,...c});message('Đã nạp cấu hình. Kỳ nhanh tính lại đến hiện tại.');window.scrollTo(0,0);};
   const apply=document.createElement('button');
   apply.textContent='Nạp vào giao dịch';apply.className='up';
+  if(enabled(x.sideway)){apply.disabled=true;apply.textContent='Sideway · Chỉ test';}
   apply.onclick=()=>reviewLive(x,b.textContent);
   const tools=document.createElement('div');
   tools.append(button('Chạy đúng kỳ',()=>{if(worker)return;modeTo('single');load({...x,...c});runSingle(x);window.scrollTo(0,0);}),button(pin?'Bỏ ghim':'Ghim',()=>historyAction({op:'pin',id,pin:!pin})),
@@ -122,7 +131,7 @@ function candles(){
  const bars=result.bars.slice(index,index+85),first=bars[0].time,last=bars.at(-1).closeTime;
  $('range').textContent=stamp(first)+' → '+stamp(last);
  $('prev').disabled=!index;$('next').disabled=index+85>=result.bars.length;
- const lo=Math.min(...bars.map(b=>b.low)),hi=Math.max(...bars.map(b=>b.high));
+ const lo=Math.min(...bars.map(b=>Math.min(b.low,b.zone?.low??b.low))),hi=Math.max(...bars.map(b=>Math.max(b.high,b.zone?.high??b.high)));
  const y=v=>265-220*(v-lo)/(hi-lo||1);
  const parts=['<svg viewBox="0 0 1150 320">'];
  for(let i=0;i<=4;i++){
@@ -131,6 +140,7 @@ function candles(){
  }
  bars.forEach((b,i)=>{
   const x=12+i*12;
+  if(b.zone)parts.push(`<rect x="${x-6}" y="${y(b.zone.high)}" width="12" height="${Math.max(1,y(b.zone.low)-y(b.zone.high))}" fill="#ffc75f" fill-opacity=".2"><title>Sideway · ${b.zone.low} – ${b.zone.high}</title></rect>`);
   parts.push(`<g stroke="${b.close>=b.open?'#51dab1':'#f07485'}"><title>${stamp(b.time)} · O ${b.open} H ${b.high} L ${b.low} C ${b.close}</title><path d="M${x} ${y(b.high)}V${y(b.low)}"/><path stroke-width="8" d="M${x} ${y(b.open)}V${y(b.close)+0.1}"/></g>`);
   if(i%16===0)parts.push(`<text fill="#92abbf" x="${x}" y="306" font-size="12">${stamp(b.time).slice(5)}</text>`);
  });
@@ -157,11 +167,21 @@ function period(len){
  table('period',['Kỳ có giao dịch','Đã thực hiện sau phí'],[...sums].reverse().map(([k,v])=>[k,money(v)]));
 }
 $('daily').onclick=()=>period(10);$('monthly').onclick=()=>period(7);
-function render(x){
+function render(x,baseline){
  const r=result,a=r.trades,n=a.length,pnls=a.map(z=>z.pnl);
  $('title').textContent=x.symbol+' · '+stamp(x.start)+' → '+stamp(x.end)+' · Giờ VN';
  cards('stats',[['Lãi ròng (USDT)',money(r.net)],['ROI',fmt(r.net*100/x.capital)+'%'],['Vốn cuối kỳ',fmt(r.cash)],['Sụt giảm tối đa (1 phút)',fmt(r.dd)+'%'],['Tỷ lệ thắng',rate(r.wins,n)],['Lệnh / Thắng / Thua',[n,r.wins,r.losses].join(' / ')],['Profit factor',r.pf==null?'—':fmt(r.pf)],['Chuỗi thua dài nhất',r.maxLoss],['Lãi lớn nhất',fmt(Math.max(0,...pnls))],['Lỗ lớn nhất',fmt(Math.min(0,...pnls))],['Phí (USDT)',fmt(r.fees)],['Funding ròng',money(r.carry)],['TP1 / TP2 / TP3',[1,2,3].map(i=>r.events.filter(e=>e.type==='TP'+i).length).join(' / ')],['Vào thêm',r.adds],['Bỏ qua / LIMIT hết hạn',r.skipped+' / '+r.expired],['Thanh lý ước tính',a.filter(z=>z.type.startsWith('Thanh')).length]]);
- cards('snapshot',Object.entries({...x.config,capital:x.capital,fee:x.fee,slip:x.slip,maintenance:x.maintenance,useFunding:x.useFunding}).map(([k,v])=>[labels[k],typeof v==='boolean'?v?'Bật':'Tắt':v]));
+ $('sideReport').hidden=!baseline;
+ if(baseline){
+  const f=r.filter;
+  table('pair',['Chế độ','Vị thế','Đảo chiều','Chạm SL','Phí USDT','Sụt giảm','Ròng USDT'],
+   [baseline,summary(r)].map((s,i)=>[i?'Bật lọc':'Tắt lọc',s.count,s.reversals,s.sl,fmt(s.fees),fmt(s.dd)+'%',money(s.net)]));
+  $('zonesNote').textContent=f.zones.length+' vùng · '+f.blocked+' tín hiệu bị chặn · '+f.breakouts+' lần phá vùng hợp lệ · Chênh lệch lãi ròng '+fmt(r.net-baseline.net)+' USDT. Bấm thời gian để xem vùng vàng trên biểu đồ.';
+  table('zones',['Bắt đầu VN','Đáy','Đỉnh','Lý do','Đã chặn','Kết thúc VN','Hướng'],f.zones.map(z=>[
+   button(stamp(z.start),()=>{index=Math.max(0,r.bars.findIndex(b=>b.zone?.start===z.start)-8);candles();$('chart').scrollIntoView({block:'center'});}),
+   price(z.low),price(z.high),z.reason,z.blocked,z.end?stamp(z.end):'Đang chờ',z.release?z.side:'—']));
+ }
+ cards('snapshot',Object.entries({...x.config,...x.sideway,capital:x.capital,fee:x.fee,slip:x.slip,maintenance:x.maintenance,useFunding:x.useFunding}).map(([k,v])=>[labels[k],typeof v==='boolean'?v?'Bật':'Tắt':v]));
  line('equity',[x.capital,...r.curve.map(z=>z.equity)],'#69e8bf');line('draw',[0,...r.curve.map(z=>-z.dd)],'#ff8593');
  index=Math.max(0,r.bars.length-85);candles();period(10);
  table('trades',['Mở','Đóng','Chiều','Giá vốn cuối','Giá thoát cuối','Lần thêm','Lý do','Ròng USDT'],a.slice().reverse().map(z=>[stamp(z.start),stamp(z.t),z.side,price(z.entry),price(z.fill),z.adds,z.type,money(z.pnl)]));
@@ -182,6 +202,7 @@ function display(k,v){
  return fields[k]?.[1]?.[v]??String(v);
 }
 async function reviewLive(x,name){
+ if(enabled(x.sideway))return message('Bộ Sideway chỉ dùng Backtest.',true);
  const id=++reviewId,symbol=x.symbol,keys=Object.keys(defaultLiveConfig);
  $('liveTitle').textContent='Nạp cấu hình thật · '+symbol;
  $('sourceRun').textContent=name+' · '+stamp(x.start)+' → '+stamp(x.end);
@@ -304,7 +325,7 @@ function research(x){
    const r=data.portfolio;
    cards('basketStats',[['Vốn ban đầu',fmt(x.capital)],['Lãi ròng',money(r.net)],['ROI',fmt(100*r.net/x.capital)+'%'],['Sụt giảm tối đa',fmt(r.dd)+'%'],['Ký quỹ lớn nhất',fmt(r.maxMargin)],['Khả dụng nhỏ nhất',fmt(r.lowest)]]);
    line('basketChart',[x.capital,...r.curve],'#69e8bf');
-   table('basketTable',['Mã','Vị thế','Bỏ qua','Phí','Funding','Lãi ròng'],r.rows.map(a=>[a.symbol,a.total,a.skipped,fmt(a.fees),money(a.carry),money(a.net)]));
+   table('basketTable',['Mã','Vị thế','Bỏ qua','Chặn nhiễu','Phí','Funding','Lãi ròng'],r.rows.map(a=>[a.symbol,a.total,a.skipped,a.blocked,fmt(a.fees),money(a.carry),money(a.net)]));
    $('basketResult').hidden=false;message('Danh mục · '+stamp(x.start)+' → '+stamp(x.end));
   };
   worker.postMessage({...x,mode:'portfolio',symbols:list});return;
@@ -312,7 +333,7 @@ function research(x){
  const scope=read('scope'),holdout=read('holdout'),finalists=read('finalists');
  if(scope==='custom'&&!list.length)return message('Nhập danh sách mã.',true);
  if(!Number.isInteger(holdout)||holdout<0||holdout*day>=x.end-x.start||!Number.isInteger(finalists)||finalists<1||finalists>1000)return message('Kỳ kiểm chứng phải ngắn hơn kỳ test. Vòng M1 cần 1–1000 mã.',true);
- const configs=[{name:'Hiện tại',config:x.config},...saved.filter(r=>extraIds().includes(r.id)).map(r=>({name:'#'+r.id+' '+r.name,config:r.x.config}))];
+ const configs=[{name:'Hiện tại',config:x.config,sideway:x.sideway},...saved.filter(r=>extraIds().includes(r.id)).map(r=>({name:'#'+r.id+' '+r.name,config:r.x.config,sideway:r.x.sideway}))];
  if(configs.length>5)return message('Chỉ chọn thêm tối đa 4 bộ.',true);
  if(session&&!confirm('Thay phiên quét cũ? Các bộ đã lưu và ghim vẫn được giữ.'))return;
  session={x,scope,holdout,finalists,configs,minAge:read('minAge'),minVolume:read('minVolume'),symbols:list,at:Date.now(),queue:null,
@@ -393,8 +414,8 @@ function rank(){
  .sort((a,b)=>b.score-a.score||b.roi-a.roi);
  $('rankCount').textContent=(j.phase==='M15'?'Sơ bộ M15':'Chi tiết M1')+' · '+ranked.length+'/'+j.rows.length+' kết quả · Điểm, ROI, DD và PF của kỳ đầu · Kỳ kiểm chứng '+j.holdout+' ngày';
  const pct=n=>fmt(n)+'%';
- table('ranking',['Mã','Bộ','Điểm','Lãi USDT','ROI','DD','PF','Lệnh','Thắng','Tháng lãi','ROI kiểm chứng','DD kiểm chứng','Chi tiết','Thao tác'],ranked.map(r=>{
-  const {name,config}=j.configs[r.i],x={...j.x,symbol:r.symbol,config};
+ table('ranking',['Mã','Bộ','Điểm','Chặn nhiễu','Đảo chiều','SL','Lãi USDT','ROI','DD','PF','Lệnh','Thắng','Tháng lãi','ROI kiểm chứng','DD kiểm chứng','Chi tiết','Thao tác'],ranked.map(r=>{
+  const {name,config,sideway}=j.configs[r.i],x={...j.x,symbol:r.symbol,config,sideway};
   const actions=document.createElement('div');
   actions.append(button('Theo dõi',()=>historyAction({op:'watch',symbol:r.symbol})));
   if(j.phase==='M1'){
@@ -402,14 +423,14 @@ function rank(){
    if(r.test)actions.append(button('Xem kiểm chứng',()=>{if(worker)return message('Tạm dừng quét trước khi xem.',true);modeTo('single');load({...x,...config});runSingle({...x,start:first.end});}));
    actions.append(button('Xem kỳ đầu',()=>{if(worker)return message('Tạm dừng quét trước khi xem.',true);modeTo('single');load({...x,...config});runSingle(first);}),
     button('Lưu bộ',()=>storeRun(first,r,name+' · Kỳ đầu')),
-    button('Nạp vào giao dịch',()=>reviewLive(first,name+' · '+r.symbol)));
+    ...(enabled(sideway)?[]:[button('Nạp vào giao dịch',()=>reviewLive(first,name+' · '+r.symbol))]));
   }
   const detail=button('Theo tháng',()=>{
    table('months',['Tháng VN','ROI trên vốn đầu kỳ','Kỳ'],[...Object.entries(r.months).map(([k,v])=>[k,money(v),'Kỳ đầu · %']),...Object.entries(r.test?.months||{}).map(([k,v])=>[k,money(v),'Kiểm chứng · %'])]);
-   cards('scanConfig',[['Mã',r.symbol],['Bộ',name],['Chuỗi thua',r.streak],['Thanh lý',r.liquid||r.test?.liquid?'Có':'Không'],...Object.entries(config).map(([k,v])=>[labels[k],display(k,v)])]);
+   cards('scanConfig',[['Mã',r.symbol],['Bộ',name],['Chuỗi thua',r.streak],['Thanh lý',r.liquid||r.test?.liquid?'Có':'Không'],...Object.entries({...config,...sideway}).map(([k,v])=>[labels[k],display(k,v)])]);
    $('months').parentElement.open=true;$('months').scrollIntoView({block:'nearest'});
   });
-  return [r.symbol,name,r.score,money(r.net),pct(r.roi),pct(r.dd),r.pf===Infinity?'∞':fmt(r.pf),r.total,rate(r.wins,r.total),r.positive+'/'+Object.keys(r.months).length,r.test?money(r.test.roi):'—',r.test?pct(r.test.dd):'—',detail,actions];
+  return [r.symbol,name+(enabled(sideway)?' · Lọc':''),r.score,r.blocked??'—',r.reversals??'—',r.sl??'—',money(r.net),pct(r.roi),pct(r.dd),r.pf===Infinity?'∞':fmt(r.pf),r.total,rate(r.wins,r.total),r.positive+'/'+Object.keys(r.months).length,r.test?money(r.test.roi):'—',r.test?pct(r.test.dd):'—',detail,actions];
  }));
 }
 modeTo('single');controls();cacheSize();
