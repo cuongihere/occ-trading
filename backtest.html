@@ -13,17 +13,39 @@ strong{display:block;font-size:20px}.scroll{overflow:auto;max-height:420px}table
 td,th{padding:8px 12px;text-align:right;border-bottom:1px solid #253445}th{position:sticky;top:0;background:#19293a}td:first-child,th:first-child{text-align:left}
 svg{width:100%;display:block;background:#09131e;border-radius:6px}summary{cursor:pointer;font-weight:600}#msg{overflow-wrap:anywhere}fieldset{border:0;padding:0;margin:0;min-width:0}
 dialog{background:#111c28;color:#e6eef8;border:1px solid #365067;border-radius:12px;width:min(560px,94vw)}dialog::backdrop{background:#020811cc}dialog .scroll{max-height:48vh}#confirmLive{background:#84efbf;color:#07251c;font-weight:bold}#liveNote{display:block;margin:10px 0}
+#modes button[aria-pressed=true]{color:#84efbf;border-color:#61bba0;background:#143333}
+#symbols{min-width:240px}#watchList button,#saved button,#ranking button{padding:5px 8px;margin-right:4px}
+progress{width:100%;accent-color:#84efbf}#ranking td:first-child{position:sticky;left:0;background:#101d2b}#ranking th:first-child{left:0;z-index:1}
+#savedFilter{width:180px}#rankFilters{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
 </style>
 <header><h1>OCC / Backtest <small>USDⓈ-M · M15</small></h1><b>Mô phỏng · Không gửi lệnh</b></header>
+<div class="row" id="modes"><button id="single" aria-pressed="true">Từng mã</button><button id="scan">Quét toàn sàn</button><button id="basket">Danh mục chung vốn</button><small id="cacheSize"></small><button id="clearCache">Dọn cache nến</button></div>
 <form id="form"><fieldset id="settings">
 <section><div class="row"><h2>Thiết lập phiên test</h2><button type="button" id="copy">Sao chép cấu hình giao dịch thật</button></div>
 <div id="session" class="grid"></div>
+<div id="research" hidden><div id="options" class="grid"></div>
+<div id="sets"><b>Bộ OCC được quét</b><p>Luôn dùng thông số bên dưới. Chọn thêm tối đa 4 bộ đã lưu để so sánh cùng kỳ và cùng chi phí.</p><div id="extra" class="row scroll"></div>
+<p>Vòng 1 dùng M15 để chọn mã, vòng 2 dùng M1 để tính lại. Có LIMIT sẽ chạy M1 trực tiếp. Điểm chỉ tính trên kỳ đầu. Kỳ kiểm chứng chạy riêng từ vốn ban đầu.</p></div>
+<p id="basketHint" hidden>Nhập 2–10 mã theo thứ tự ưu tiên khi cùng có tín hiệu. Dùng chung vốn, một bộ OCC và các lệnh ký quỹ cô lập. Giới hạn 1,6 triệu nến M1 mỗi lần.</p>
+</div>
 <details open><summary>Thông số OCC</summary><div id="params" class="grid"></div></details>
 <details><summary>Chi phí và rủi ro</summary><div id="cost" class="grid"></div></details>
 <p>Giờ Việt Nam · Ngày kết thúc được tính hết ngày. Kỳ nhanh kết thúc ở nến M15 vừa đóng. Phí và trượt giá là giả định mỗi lần khớp.</p>
 <button id="run">Chạy Backtest</button></section></fieldset></form>
 <div class="row"><button id="cancel" hidden>Dừng test</button><output id="msg" role="status">Nhập mã hoặc sao chép thông số đã lưu.</output></div>
-<section id="compare" hidden><h2>So sánh các lần chạy</h2><p>Lưu tối đa 20 bộ gần nhất trong trình duyệt. Bấm tên bộ để thử lại. Bấm “Nạp vào giao dịch” để xem và lưu cấu hình cho đúng mã.</p><div class="scroll" id="saved"></div></section>
+<section id="market" hidden>
+<div class="row"><h2 id="scanTitle">Quét toàn sàn</h2><button id="resume" hidden>Tiếp tục</button><button id="pause" hidden>Tạm dừng</button><button id="forget" hidden>Xóa phiên quét</button></div>
+<progress id="progress" value="0" max="1"></progress><p id="scanState"></p>
+<details><summary>Tiêu chí và giới hạn</summary>
+<p>Chỉ xét hợp đồng USDT perpetual đang giao dịch, theo khối lượng 24h hiện tại. Mã hủy niêm yết không có trong mẫu. Tháng đầu và cuối có thể thiếu ngày. Xếp hạng dựa trên lịch sử, không đảm bảo hiệu quả tương lai.</p>
+<p>Điểm tối đa 100 gồm tháng dương 25, sụt giảm 20, Profit Factor 15, ROI bình quân tháng 15, độ đều 15, chuỗi thua 5 và số lệnh 5. Dưới 30 lệnh giảm điểm. Lỗ, hòa vốn hoặc thanh lý được 0 điểm. Kỳ kiểm chứng không dùng để tính điểm. Vòng sơ bộ M15 có thể bỏ sót mã.</p></details>
+<div class="grid" id="rankFilters"></div><p id="rankCount"></p>
+<div class="scroll" id="ranking"></div><details><summary>Chi tiết theo tháng và cấu hình</summary><div id="months" class="scroll"></div><div id="scanConfig" class="grid"></div></details>
+<details><summary id="errorsTitle">Mã bị bỏ qua</summary><div id="errors" class="scroll"></div></details>
+</section>
+<section id="basketResult" hidden><h2>Danh mục · Chung một tài khoản</h2><div id="basketStats" class="grid"></div><div id="basketChart"></div><div class="scroll" id="basketTable"></div></section>
+<section><div class="row"><b>Theo dõi Backtest</b><button id="useWatch">Dùng danh sách này</button></div><div id="watchList"></div><small>Danh sách riêng, không thay đổi mã giao dịch thật. Bấm × để bỏ theo dõi.</small></section>
+<section id="compare" hidden><h2>So sánh các lần chạy</h2><p>Lưu trên máy 100 bộ chưa ghim và tất cả bộ đã ghim. Bấm tên bộ để thử lại. Bấm “Nạp vào giao dịch” để xem và lưu cấu hình cho đúng mã.</p><div class="row"><input id="savedFilter" placeholder="Lọc mã hoặc tên"><button id="sweep">Xóa bộ chưa ghim</button></div><div class="scroll" id="saved"></div></section>
 <dialog id="liveDialog" aria-labelledby="liveTitle">
 <h2 id="liveTitle"></h2><p id="sourceRun"></p>
 <p>Chỉ lưu thông số OCC trong app. Vốn test, phí, trượt giá và funding không được chuyển. Không bật AUTO, đổi đòn bẩy trên Binance hay gửi lệnh.</p>

@@ -1,4 +1,6 @@
-import {defaultLiveConfig} from './futures-sizing.mjs';
+import {checkpoint,job,trim} from './backtest-cache.mjs';
+import {shortlist} from './backtest-scan.mjs';
+import {defaultLiveConfig,validateLiveConfig} from './futures-sizing.mjs';
 const $=id=>document.getElementById(id),day=86400000,vn=7*3600000;
 const date=t=>new Date(t+vn).toISOString().slice(0,10),stamp=t=>new Date(t+vn).toISOString().slice(0,16).replace('T',' ');
 const fmt=x=>Number(x).toLocaleString('vi-VN',{maximumFractionDigits:2}),price=x=>Number(x.toPrecision(10));
@@ -14,9 +16,9 @@ function field(parent,k,label,value,options){
 }
 field('session','symbol','Mã giao dịch','NEARUSDT');
 field('session','capital','Vốn đầu kỳ (USDT)',1000);
-field('session','days','Khoảng thời gian','30',{7:'7 ngày',30:'30 ngày',90:'90 ngày',365:'1 năm',custom:'Tùy chọn'});
+field('session','days','Khoảng thời gian','30',{7:'7 ngày',30:'30 ngày',90:'90 ngày',180:'180 ngày',365:'1 năm',custom:'Tùy chọn'});
 field('session','from','Từ ngày',date(Date.now()-30*day));field('session','to','Đến ngày',date(Date.now()-day));
-function dates(){for(const k of ['from','to'])$(k).parentElement.hidden=$(k).disabled=$('days').value!=='custom';}
+function dates(){if($('holdout')&&read('days')!=='custom'&&+read('holdout')>=+read('days'))$('holdout').value=String(Math.floor(+read('days')/5));for(const k of ['from','to'])$(k).parentElement.hidden=$(k).disabled=$('days').value!=='custom';}
 $('days').onchange=dates;dates();
 const fields={
  marginUSDT:['Ký quỹ (USDT)'],leverage:['Đòn bẩy (1–20x)'],side:['Chiều',{BOTH:'LONG & SHORT',LONG:'LONG',SHORT:'SHORT'}],
@@ -44,9 +46,9 @@ $('copy').onclick=async()=>{
 };
 let worker,result,index=0,saved=[];
 const key='occ.backtests.v1';
-try{saved=JSON.parse(localStorage.getItem(key)||'[]');}catch{}
-function stop(){worker?.terminate();worker=null;$('settings').disabled=false;$('cancel').hidden=true;}
-$('cancel').onclick=()=>{stop();message('Đã dừng.');};
+let watch=[],mode='single',session=null;
+function stop(){$('clearCache').disabled=false;cacheSize();worker?.terminate();worker=null;$('settings').disabled=false;$('cancel').hidden=true;}
+$('cancel').onclick=()=>{if(session?.running){pauseScan();return;}stop();message('Đã dừng.');};
 $('form').onsubmit=e=>{
  e.preventDefault();if(worker)return;
  const s=symbol(),days=read('days'),custom=days==='custom';
@@ -54,8 +56,15 @@ $('form').onsubmit=e=>{
  const start=custom?Date.parse(read('from'))-vn:end-days*day;
  const config=Object.fromEntries(Object.keys(fields).map(k=>[k,read(k)]));
  const x={symbol:s,start,end,days,from:read('from'),to:read('to'),config,capital:read('capital'),fee:read('fee'),slip:read('slip'),maintenance:read('maintenance'),useFunding:read('useFunding')};
- if(!(x.capital>0&&end>start&&end<=Date.now()))return message('Kiểm tra vốn và ngày kết thúc. Chọn hôm qua hoặc sớm hơn.',true);
- $('report').hidden=true;
+ if(!(x.capital>0&&end>start&&end<=Date.now()&&end-start<=366*day))return message('Kiểm tra vốn và ngày kết thúc. Chọn hôm qua hoặc sớm hơn.',true);
+ try{validateLiveConfig(config);}catch(e){return message(e.message,true);}
+ if(!(config.tp1Val<config.tp2Val&&config.tp2Val<config.tp3Val))return message('Cần TP1 < TP2 < TP3',true);
+ if(mode!=='single')return research(x);
+ runSingle(x);
+};
+function runSingle(x){
+ if(worker)return;
+ $('report').hidden=true;result=null;
  message('Đang tải dữ liệu Binance…');
  worker=new Worker('/bt/backtest-worker.mjs',{type:'module'});
  $('settings').disabled=true;$('cancel').hidden=false;
@@ -65,11 +74,10 @@ $('form').onsubmit=e=>{
   stop();if(data.error)return message(data.error,true);
   result=data.result;
   const r=result;
-  saved.unshift({x,net:r.net,dd:r.dd,total:r.trades.length,wins:r.wins});
-  saved=saved.slice(0,20);
+
   message(x.useFunding?'Hoàn tất · '+data.fundingCount+' kỳ funding'+(!data.fundingCount?' · Không có dữ liệu funding':''):'Hoàn tất · Đã bỏ qua funding');
-  try{localStorage.setItem(key,JSON.stringify(saved));}catch{message('Không lưu được lịch sử trên máy.',true);}
-  compare();render(x);
+  storeRun(x,{net:r.net,dd:r.dd,total:r.trades.length,wins:r.wins});
+  render(x);
  };
  worker.postMessage(x);
 };
@@ -86,16 +94,19 @@ function money(x){const b=document.createElement('b');b.textContent=fmt(x);b.cla
 const rate=(wins,total)=>total?fmt(wins*100/total)+'%':'—';
 function compare(){
  $('compare').hidden=!saved.length;
- table('saved',['Bộ','Giao dịch thật','Thời gian VN','Vốn','Ký quỹ','SL %','TP','Tiếp diễn','Lệnh','Thắng','Lãi ròng','ROI','Sụt giảm'],saved.map(({x,net,dd,total,wins},i)=>{
-  const c=x.config,b=document.createElement('button');b.textContent='#'+(saved.length-i)+' · '+x.symbol;
-  b.onclick=()=>{if(worker)return;load({...x,...c});message('Đã nạp cấu hình. Kỳ nhanh tính lại đến hiện tại.');window.scrollTo(0,0);};
+ table('saved',['Bộ','Quản lý','Giao dịch thật','Thời gian VN','Vốn','Ký quỹ','SL %','TP','Tiếp diễn','Lệnh','Thắng','Lãi ròng','ROI','Sụt giảm'],saved.filter(r=>(r.x.symbol+' '+r.name).toUpperCase().includes($('savedFilter').value.trim().toUpperCase())).map(({x,net,dd,total,wins,id,name,pin})=>{
+  const c=x.config,b=document.createElement('button');b.textContent=(pin?'★ ':'')+'#'+id+' · '+x.symbol+(name?' · '+name:'');
+  b.onclick=()=>{if(worker)return;modeTo('single');load({...x,...c});message('Đã nạp cấu hình. Kỳ nhanh tính lại đến hiện tại.');window.scrollTo(0,0);};
   const apply=document.createElement('button');
   apply.textContent='Nạp vào giao dịch';apply.className='up';
   apply.onclick=()=>reviewLive(x,b.textContent);
-  return [b,apply,stamp(x.start)+' → '+stamp(x.end),fmt(x.capital),c.marginUSDT+' × '+c.leverage,c.slPercent,[c.tp1Val,c.tp2Val,c.tp3Val].join('/')+(c.tpMode==='Percent'?'%':' điểm'),c.continuationEnabled?'Bật':'Tắt',total,rate(wins,total),money(net),fmt(net*100/x.capital)+'%',fmt(dd)+'%'];
+  const tools=document.createElement('div');
+  tools.append(button('Chạy đúng kỳ',()=>{if(worker)return;modeTo('single');load({...x,...c});runSingle(x);window.scrollTo(0,0);}),button(pin?'Bỏ ghim':'Ghim',()=>historyAction({op:'pin',id,pin:!pin})),
+   button('Tên',()=>{const v=prompt('Tên bộ '+x.symbol,name);if(v!==null)historyAction({op:'rename',id,name:v});}),
+   button('Xóa',()=>{if(confirm('Xóa '+b.textContent+'?'))historyAction({op:'delete',id});}));
+  return [b,tools,apply,stamp(x.start)+' → '+stamp(x.end),fmt(x.capital),c.marginUSDT+' × '+c.leverage,c.slPercent,[c.tp1Val,c.tp2Val,c.tp3Val].join('/')+(c.tpMode==='Percent'?'%':' điểm'),c.continuationEnabled?'Bật':'Tắt',total,rate(wins,total),money(net),fmt(net*100/x.capital)+'%',fmt(dd)+'%'];
  }));
 }
-compare();
 function cards(id,pairs){
  $(id).replaceChildren(...pairs.map(([k,v])=>{
   const box=document.createElement('div'),label=document.createElement('small'),value=document.createElement('strong');
@@ -208,3 +219,205 @@ async function reviewLive(x,name){
   };
  }catch(e){if(id===reviewId)note(e.message,true);}
 }
+
+function button(label,fn){
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;
+}
+const fail=e=>message(e.message,true);
+let historyQueue=Promise.resolve();
+function historyAction(p){
+ historyQueue=historyQueue.then(async()=>{
+  const resp=await fetch(p?'/control/backtests':'/api/backtests',p?{method:'POST',headers:{'Content-Type':'application/json','x-occ-local':'1'},body:JSON.stringify(p)}:{});
+  const data=await resp.json();
+  if(!resp.ok||!data.saved)throw Error(data.error||'Không lưu được lịch sử');
+  saved=data.saved;watch=data.watch;compare();
+  if(p?.op==='import')localStorage.removeItem(key);
+  if(p?.op==='add'&&p.name)message('Đã lưu '+p.run.x.symbol+' trên máy.');
+  $('watchList').replaceChildren(...watch.map(symbol=>button(symbol+' ×',()=>historyAction({op:'watch',symbol,remove:true}))));
+  const selected=new Set(extraIds());
+  $('extra').replaceChildren(...saved.map(r=>{
+   const b=button('#'+r.id+' '+r.x.symbol+' '+r.name,()=>{b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));b.classList.toggle('up');});
+   b.dataset.id=r.id;b.setAttribute('aria-pressed',String(selected.has(r.id)));b.classList.toggle('up',selected.has(r.id));return b;
+  }));
+ }).catch(e=>message('Lịch sử · '+e.message,true));
+ return historyQueue;
+}
+function extraIds(){return [...$('extra').querySelectorAll('[aria-pressed=true]')].map(b=>+b.dataset.id);}
+function storeRun(x,r,name=''){
+ const {net,dd,total,wins}=r;return historyAction({op:'add',name,run:{x,net,dd,total,wins}});
+}
+$('savedFilter').oninput=compare;
+$('sweep').onclick=()=>{if(confirm('Xóa tất cả bộ chưa ghim, kể cả các mã đang bị ẩn bởi bộ lọc?'))historyAction({op:'clear'});};
+async function cacheSize(clear=false){
+ try{
+  await globalThis.caches?.delete('occ-bars-v1');
+  const n=await trim(clear);
+  $('cacheSize').textContent='Cache nến ≈ '+fmt(n/1048576)+' / 500 MiB · 30 ngày';
+ }catch{$('cacheSize').textContent='Cache không khả dụng';}
+}
+$('clearCache').onclick=()=>{if(!worker&&confirm('Dọn nến đã tải? Giữ kết quả và phiên quét.'))cacheSize(true);};
+function modeTo(next){
+ if(worker)return;
+ mode=next;
+ for(const id of ['single','scan','basket'])$(id).setAttribute('aria-pressed',String(next===id));
+ $('research').hidden=mode==='single';$('market').hidden=mode!=='scan';
+ $('sets').hidden=mode!=='scan';$('basketHint').hidden=mode!=='basket';
+ $('symbol').disabled=$('symbol').parentElement.hidden=mode!=='single';
+ $('copy').hidden=mode!=='single';
+ for(const id of ['scope','minVolume','minAge','holdout','finalists','symbols']){
+  const hide=id==='symbols'?mode==='single'||(mode==='scan'&&read('scope')!=='custom'):mode!=='scan';
+  $(id).disabled=$(id).parentElement.hidden=hide;
+ }
+ $('run').textContent={single:'Chạy Backtest',scan:'Quét mới',basket:'Test danh mục'}[mode];
+ $('basketResult').hidden=mode!=='basket'||!$('basketTable').childElementCount;
+ $('report').hidden=mode!=='single'||!result;
+}
+for(const args of [['scope','Phạm vi','all',{all:'Toàn sàn',50:'Top 50',100:'Top 100',custom:'Danh sách riêng'}],
+ ['minVolume','KL 24h tối thiểu (triệu USDT)',20],['minAge','Tuổi tối thiểu (ngày)',180],['holdout','Ngày kiểm chứng',7],['finalists','Số mã vòng M1',30],['symbols','Mã, cách nhau bằng dấu phẩy','NEAR, BTC, ETH']])field('options',...args);
+for(const args of [['minPF','PF tối thiểu',0],['maxDD','Sụt giảm tối đa (%)',100],['minCount','Số lệnh tối thiểu',0],['minMonths','Tháng dương tối thiểu',0],['onlyGreen','Kiểm chứng dương',false],['noLiq','Loại thanh lý',false]]){
+ field('rankFilters',...args);$(args[0]).oninput=()=>rank();
+}
+for(const id of ['single','scan','basket'])$(id).onclick=()=>modeTo(id);
+$('scope').onchange=()=>modeTo(mode);
+$('useWatch').onclick=()=>{
+ if(worker||!watch.length)return message('Cần danh sách theo dõi và phiên đang rảnh.',true);
+ $('scope').value='custom';$('symbols').value=watch.join(', ');modeTo(mode==='basket'?'basket':'scan');window.scrollTo(0,0);
+};
+function symbols(){
+ return [...new Set(read('symbols').toUpperCase().split(/[\s,;]+/).filter(Boolean).map(s=>s.endsWith('USDT')?s:s+'USDT'))];
+}
+function begin(){
+ worker=new Worker('/bt/backtest-worker.mjs',{type:'module'});
+ $('settings').disabled=true;$('cancel').hidden=false;
+ $('clearCache').disabled=true;
+}
+function research(x){
+ const list=symbols();
+ if(![x.fee,x.slip,x.maintenance].every(v=>v>=0&&v<10))return message('Phí, trượt giá và ký quỹ duy trì phải dưới 10%.',true);
+ if(mode==='basket'){
+  if(list.length<2||list.length>10||list.length*(x.end-x.start)/60000>1600000)return message('Chọn 2–10 mã, tối đa 1,6 triệu nến. Hãy giảm số ngày hoặc số mã.',true);
+  begin();$('basketResult').hidden=true;
+  worker.onerror=e=>{stop();fail(e);};
+  worker.onmessage=({data})=>{
+   if(data.progress)return message(data.progress);
+   stop();if(data.error)return message(data.error,true);
+   const r=data.portfolio;
+   cards('basketStats',[['Vốn ban đầu',fmt(x.capital)],['Lãi ròng',money(r.net)],['ROI',fmt(100*r.net/x.capital)+'%'],['Sụt giảm tối đa',fmt(r.dd)+'%'],['Ký quỹ lớn nhất',fmt(r.maxMargin)],['Khả dụng nhỏ nhất',fmt(r.lowest)]]);
+   line('basketChart',[x.capital,...r.curve],'#69e8bf');
+   table('basketTable',['Mã','Vị thế','Bỏ qua','Phí','Funding','Lãi ròng'],r.rows.map(a=>[a.symbol,a.total,a.skipped,fmt(a.fees),money(a.carry),money(a.net)]));
+   $('basketResult').hidden=false;message('Danh mục · '+stamp(x.start)+' → '+stamp(x.end));
+  };
+  worker.postMessage({...x,mode:'portfolio',symbols:list});return;
+ }
+ const scope=read('scope'),holdout=read('holdout'),finalists=read('finalists');
+ if(scope==='custom'&&!list.length)return message('Nhập danh sách mã.',true);
+ if(!Number.isInteger(holdout)||holdout<0||holdout*day>=x.end-x.start||!Number.isInteger(finalists)||finalists<1||finalists>1000)return message('Kỳ kiểm chứng phải ngắn hơn kỳ test. Vòng M1 cần 1–1000 mã.',true);
+ const configs=[{name:'Hiện tại',config:x.config},...saved.filter(r=>extraIds().includes(r.id)).map(r=>({name:'#'+r.id+' '+r.name,config:r.x.config}))];
+ if(configs.length>5)return message('Chỉ chọn thêm tối đa 4 bộ.',true);
+ if(session&&!confirm('Thay phiên quét cũ? Các bộ đã lưu và ghim vẫn được giữ.'))return;
+ session={x,scope,holdout,finalists,configs,minAge:read('minAge'),minVolume:read('minVolume'),symbols:list,at:Date.now(),queue:null,
+  phase:configs.some(c=>c.config.entryMode==='LIMIT_PULLBACK')?'M1':'M15',rows:[],errors:[],pos:0};
+ resumeScan();
+}
+function controls(){
+ const j=session;
+ $('resume').hidden=!j||j.running||j.done;$('pause').hidden=!j?.running;$('forget').hidden=!j||j.running;
+ $('progress').max=j?.queue?.length||1;$('progress').value=j?.pos||0;
+ $('scanState').textContent=j?[j.done?'Hoàn tất':j.running?'Đang quét':'Đã dừng',j.phase,j.pos+'/'+(j.queue?.length||0)+' mã',j.configs.length+' bộ',stamp(j.x.start)+' → '+stamp(j.x.end),j.holdout+' ngày kiểm chứng',j.eta||''].join(' · '):'Sẵn sàng';
+}
+function pauseScan(reason='Đã tạm dừng. Tiếp tục từ mã chưa xong.'){
+ if(!session)return;
+ session.running=false;session.eta='';stop();controls();rank();message(reason,true);
+ checkpoint(session).catch(fail);
+}
+$('pause').onclick=()=>pauseScan();
+$('forget').onclick=()=>{
+ if(!worker&&confirm('Xóa phiên quét và bảng xếp hạng?')){
+  session=null;checkpoint(null).catch(fail);controls();rank();
+ }
+};
+$('resume').onclick=()=>{if(!worker)resumeScan();};
+function resumeScan(){
+ const j=session;
+ if(!j||j.done||worker)return;
+ begin();j.running=true;j.eta='';controls();rank();
+ const active=worker;
+ let since=Date.now(),base=j.pos;
+ function dispatch(){
+  if(worker!==active)return;
+  controls();
+  if(!j.queue){
+   message('Lấy danh sách hợp đồng USDT-M…');
+   return active.postMessage({mode:'universe',scope:j.scope,symbols:j.symbols,minVolume:j.minVolume,minAge:j.minAge,start:j.x.start,at:j.at});
+  }
+  const symbol=j.queue[j.pos];
+  message('Đang kiểm tra '+symbol);
+  active.postMessage({...j.x,mode:'scan',symbol,holdout:j.holdout,configs:j.configs,coarse:j.phase==='M15'});
+ }
+ active.onerror=e=>{if(active===worker)pauseScan(e.message||'Không tải được worker');};
+ active.onmessage=async({data})=>{
+  if(active!==worker)return;
+  if(data.progress)return message(data.progress);
+  if(data.error&&(!j.queue||/HTTP (418|429|403|451|5\d\d)|fetch|network|timeout|timed out/i.test(data.error)))return pauseScan('Tạm dừng · '+data.error);
+  if(data.all){
+   if(!data.all.length)return pauseScan('Không có mã phù hợp. Kiểm tra tuổi, khối lượng và danh sách mã.');
+   j.queue=data.all;
+   if(j.scope==='custom')for(const symbol of j.symbols)if(!j.queue.includes(symbol))j.errors.push([symbol,'Lọc','Không có hợp đồng hợp lệ hoặc chưa đạt bộ lọc']);
+  }else{
+   if(data.error)j.errors.push([j.queue[j.pos],j.phase,data.error]);
+   else {j.rows.push(...data.rows);for(const error of data.errors||[])j.errors.push([j.queue[j.pos],j.phase,error]);}
+   j.pos++;
+   j.eta='Còn khoảng '+Math.ceil((Date.now()-since)*(j.queue.length-j.pos)/((j.pos-base)*60000))+' phút ở vòng này';
+   if(j.pos===j.queue.length){
+    const next=j.phase==='M15'?shortlist(j.rows,j.finalists):[];
+    if(next.length){
+     j.rows=[];j.phase='M1';j.queue=next;j.pos=0;since=Date.now();base=0;j.eta='';
+    }else{j.done=true;j.running=false;j.eta='';}
+   }
+  }
+  try{await checkpoint(j);}catch(e){return pauseScan('Không lưu được tiến độ · '+e.message);}
+  if(active!==worker)return;
+  if(j.done||j.pos%5===0)rank();
+  if(j.done){stop();controls();message('Đã quét xong · '+j.errors.length+' lỗi dữ liệu.');return;}
+  dispatch();
+ };
+ dispatch();
+}
+function rank(){
+ const j=session;
+ for(const id of ['ranking','months','scanConfig','errors','rankCount'])$(id).replaceChildren();
+ $('errorsTitle').textContent='Mã bị bỏ qua · '+(j?.errors.length||0);
+ if(!j)return;
+ table('errors',['Mã','Vòng','Lý do'],j.errors);
+ const ranked=j.rows.filter(r=>r.pf>=read('minPF')&&r.dd<=read('maxDD')&&r.total>=read('minCount')&&r.positive>=read('minMonths')&&(!read('onlyGreen')||r.test?.net>0)&&(!read('noLiq')||!(r.liquid||r.test?.liquid)))
+ .sort((a,b)=>b.score-a.score||b.roi-a.roi);
+ $('rankCount').textContent=(j.phase==='M15'?'Sơ bộ M15':'Chi tiết M1')+' · '+ranked.length+'/'+j.rows.length+' kết quả · Điểm, ROI, DD và PF của kỳ đầu · Kỳ kiểm chứng '+j.holdout+' ngày';
+ const pct=n=>fmt(n)+'%';
+ table('ranking',['Mã','Bộ','Điểm','Lãi USDT','ROI','DD','PF','Lệnh','Thắng','Tháng lãi','ROI kiểm chứng','DD kiểm chứng','Chi tiết','Thao tác'],ranked.map(r=>{
+  const {name,config}=j.configs[r.i],x={...j.x,symbol:r.symbol,config};
+  const actions=document.createElement('div');
+  actions.append(button('Theo dõi',()=>historyAction({op:'watch',symbol:r.symbol})));
+  if(j.phase==='M1'){
+   const first={...x,end:x.end-j.holdout*day};
+   if(r.test)actions.append(button('Xem kiểm chứng',()=>{if(worker)return message('Tạm dừng quét trước khi xem.',true);modeTo('single');load({...x,...config});runSingle({...x,start:first.end});}));
+   actions.append(button('Xem kỳ đầu',()=>{if(worker)return message('Tạm dừng quét trước khi xem.',true);modeTo('single');load({...x,...config});runSingle(first);}),
+    button('Lưu bộ',()=>storeRun(first,r,name+' · Kỳ đầu')),
+    button('Nạp vào giao dịch',()=>reviewLive(first,name+' · '+r.symbol)));
+  }
+  const detail=button('Theo tháng',()=>{
+   table('months',['Tháng VN','ROI trên vốn đầu kỳ','Kỳ'],[...Object.entries(r.months).map(([k,v])=>[k,money(v),'Kỳ đầu · %']),...Object.entries(r.test?.months||{}).map(([k,v])=>[k,money(v),'Kiểm chứng · %'])]);
+   cards('scanConfig',[['Mã',r.symbol],['Bộ',name],['Chuỗi thua',r.streak],['Thanh lý',r.liquid||r.test?.liquid?'Có':'Không'],...Object.entries(config).map(([k,v])=>[labels[k],display(k,v)])]);
+   $('months').parentElement.open=true;$('months').scrollIntoView({block:'nearest'});
+  });
+  return [r.symbol,name,r.score,money(r.net),pct(r.roi),pct(r.dd),r.pf===Infinity?'∞':fmt(r.pf),r.total,rate(r.wins,r.total),r.positive+'/'+Object.keys(r.months).length,r.test?money(r.test.roi):'—',r.test?pct(r.test.dd):'—',detail,actions];
+ }));
+}
+modeTo('single');controls();cacheSize();
+let legacy;
+try{legacy=JSON.parse(localStorage.getItem(key)||'[]');}catch{}
+historyAction(Array.isArray(legacy)&&legacy.length?{op:'import',runs:legacy}:null);
+job().then(j=>{
+ if(!j||session)return;
+ session={...j,running:false,eta:''};controls();rank();
+ $('scan').textContent='Quét toàn sàn · Có phiên đã lưu';
+}).catch(()=>message('Trình duyệt chưa cho phép lưu phiên quét.',true));

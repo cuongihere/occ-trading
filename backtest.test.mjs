@@ -62,3 +62,57 @@ test('Worker loads public data only and returns a complete period',async t=>{
  await self.onmessage({data:{...x,start:300*H4,end:301*H4}});
  assert.equal(messages.at(-1).result?.bars.length,16,messages.at(-1).error);
 });
+
+import {portfolio} from './backtest.mjs';
+import {universe,metrics,shortlist} from './backtest-scan.mjs';
+import {openTests} from './backtest-store.mjs';
+import {defaultLiveConfig} from './futures-sizing.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+test('SQLite survives reopening, idempotent imports and pinned runs survive pruning',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'occ-scan-')),path=join(dir,'bt.sqlite');
+ let db=openTests(path);t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+ const run={x:{symbol:'NEARUSDT',start:0,end:M15,capital:1000,config:defaultLiveConfig},net:1,dd:0,total:1,wins:1};
+ db.update({op:'import',runs:[run]});db.update({op:'import',runs:[run]});
+ assert.equal(db.list().saved.length,1);
+ db.update({op:'pin',id:1,pin:true});db.update({op:'rename',id:1,name:'Test A'});
+ for(let i=0;i<102;i++)db.update({op:'add',run});
+ db.update({op:'watch',symbol:'NEARUSDT'});
+ db.close();db=openTests(path);
+ assert.equal(db.list().saved.length,101);
+ assert.equal(db.list().saved.at(-1).id,4);
+ const {saved,watch}=db.update({op:'clear'});
+ assert.equal(saved.length,1);assert.equal(saved[0].name,'Test A');assert.deepEqual(watch,['NEARUSDT']);
+ assert.equal(db.update({op:'delete',id:1}).saved.length,0);
+ assert.throws(()=>db.update({op:'add',run:{...run,x:{...run.x,config:{}}}}),/không hợp lệ/);
+});
+test('Universe screens listing, status, volume and keeps custom priority',()=>{
+ const rows=['AAA','BBB','CCC','DDD'].map((s,i)=>({symbol:s+'USDT',onboardDate:i===3?1e12:0,status:i===2?'BREAK':'TRADING',contractType:'PERPETUAL',quoteAsset:'USDT'}));
+ const v=rows.map(({symbol},i)=>({symbol,quoteVolume:(i+1)*1e6}));
+ const opts={scope:'all',at:2e12,minAge:30,minVolume:1,start:1e11};
+ assert.deepEqual(universe(rows,v,opts),['BBBUSDT','AAAUSDT']);
+ assert.deepEqual(universe(rows,v,{...opts,scope:'custom',symbols:['AAAUSDT','BBBUSDT']}),['AAAUSDT','BBBUSDT']);
+ assert.deepEqual(universe(rows,v,{...opts,minVolume:2}),['BBBUSDT']);
+});
+test('Coarse M15 matches minute signals on the same bars and no holdout in shortlist',()=>{
+ const x=sample();x.minutes[14][2]=102;x.minutes[14][4]=101;
+ const r=simulate(x);
+ const c=simulate({...x,coarse:true,minutes:r.bars.map(b=>[b.time,b.open,b.high,b.low,b.close])});
+ assert.deepEqual(c.trades,r.trades);
+ const m=metrics(c,x);
+ assert.equal(m.score,0);
+ const a={...m,symbol:'A',score:55,test:{net:-100}},b={...m,symbol:'B',score:25,test:{net:500}};
+ assert.deepEqual(shortlist([a,a,b],2),['A','B']);
+});
+test('Shared account reserves margin before simultaneous signals and reconciles totals',()=>{
+ const x=sample();x.capital=150;x.minutes[14][2]=102;x.minutes[14][4]=101;
+ for(const row of x.minutes.slice(16))row.splice(1,4,101,101,101,101);
+ const y={...x,symbol:'BTCUSDT'};
+ const r=portfolio([x,y]);assert.equal(r.maxMargin,100);
+ assert.equal(r.rows[0].total,1);assert.equal(r.rows[1].total,0);
+ assert.equal(r.rows[1].skipped,1);assert.equal(r.net,simulate(x).net);
+ const both=portfolio([x,y].map(z=>({...z,capital:1000})));
+ assert.equal(both.maxMargin,200);assert.equal(both.net,simulate(x).net*2);
+});

@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {openTests} from './backtest-store.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
@@ -38,6 +39,8 @@ function readDashboardPnl(){
  }
  return dashboardPnlRead;
 }
+let testStore;
+const historyStore=()=>testStore??=openTests(resolve(dir,'backtests.sqlite'));
 const lock=new DatabaseSync(resolve(dir,'runner-lock.sqlite'));
 try{lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS lock_owner(id INTEGER);');}
 catch{console.error('Another OCC Futures process owns this data directory.');process.exit(1);}
@@ -233,10 +236,11 @@ async function handleRequest(req,res){
   try{
    let body='';
    readingBodies.add(req);
-   try{for await(const chunk of req){body+=chunk;if(body.length>4096)throw Error('Request too large');}}
+   try{for await(const chunk of req){body+=chunk;if(body.length>(req.url==='/control/backtests'?80000:4096))throw Error('Request too large');}}
    finally{readingBodies.delete(req);}
    if(closing){res.writeHead(409);return res.end(JSON.stringify({error:'Server OCC đang dừng.'}));}
    const p=JSON.parse(body||'{}');
+   if(req.url==='/control/backtests')return res.end(JSON.stringify(historyStore().update(p)));
    if(req.url==='/control/app/restart'||req.url==='/control/app/stop'){
     if(req.headers['x-occ-lifecycle']!==lifecycleToken){
      res.writeHead(403);return res.end(JSON.stringify({error:'Phiên điều khiển đã thay đổi. Tải lại ứng dụng.'}));
@@ -362,7 +366,10 @@ async function handleRequest(req,res){
  if(req.headers.origin&&!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.origin)){res.writeHead(403);return res.end('Local read-only access only');}
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.url==='/'){res.writeHead(302,{Location:'/binance'});return res.end();}
- if(req.url==='/backtest'||['backtest-ui','backtest-worker','backtest','occ-signal-engine','occ-continuation','futures-sizing'].some(name=>req.url==='/bt/'+name+'.mjs')){
+ if(req.url==='/api/backtests'){
+  res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(historyStore().list()));
+ }
+ if(req.url==='/backtest'||['backtest-scan','backtest-cache','backtest-ui','backtest-worker','backtest','occ-signal-engine','occ-continuation','futures-sizing'].some(name=>req.url==='/bt/'+name+'.mjs')){
   const html=req.url==='/backtest';
   res.setHeader('Content-Type',html?'text/html;charset=utf-8':'text/javascript;charset=utf-8');
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://fapi.binance.com");
