@@ -1,0 +1,35 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCC · Backtest</title>
+<style>
+*{box-sizing:border-box}body{background:#091019;color:#e6eef8;font:14px/1.5 system-ui;margin:auto;padding:20px;max-width:1580px;font-variant-numeric:tabular-nums}
+header,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2,p{margin:0 0 10px}h1{font-size:23px}h2{font-size:16px}small,p,label,th{color:#a4b8cb}small{font-size:12px}
+section{background:#111c28;border:1px solid #26394b;border-radius:12px;margin:14px 0;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(162px,1fr));gap:12px;margin:12px 0}
+input,select,button{background:#0c1724;color:#e6eef8;font:inherit;border:1px solid #365067;padding:8px;border-radius:6px;width:100%;margin-top:4px}
+button{width:auto;cursor:pointer;background:#203247;padding:8px 14px}button:hover{border-color:#6ce4bc}button:disabled{opacity:.45;cursor:default}
+#run{background:#84efbf;color:#07251c;font-weight:bold}.up,b,output{color:#7fe6be}.down{color:#ff8791}
+strong{display:block;font-size:20px}.scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{padding:8px 12px;text-align:right;border-bottom:1px solid #253445}th{position:sticky;top:0;background:#19293a}td:first-child,th:first-child{text-align:left}
+svg{width:100%;display:block;background:#09131e;border-radius:6px}summary{cursor:pointer;font-weight:600}#msg{overflow-wrap:anywhere}fieldset{border:0;padding:0;margin:0;min-width:0}
+</style>
+<header><h1>OCC / Backtest <small>USDⓈ-M · M15</small></h1><b>Mô phỏng · Không gửi lệnh</b></header>
+<form id="form"><fieldset id="settings">
+<section><div class="row"><h2>Thiết lập phiên test</h2><button type="button" id="copy">Sao chép cấu hình giao dịch thật</button></div>
+<div id="session" class="grid"></div>
+<details open><summary>Thông số OCC</summary><div id="params" class="grid"></div></details>
+<details><summary>Chi phí và rủi ro</summary><div id="cost" class="grid"></div></details>
+<p>Giờ Việt Nam · Ngày kết thúc được tính hết ngày. Kỳ nhanh kết thúc ở nến M15 vừa đóng. Phí và trượt giá là giả định mỗi lần khớp.</p>
+<button id="run">Chạy Backtest</button></section></fieldset></form>
+<div class="row"><button id="cancel" hidden>Dừng test</button><output id="msg" role="status">Nhập mã hoặc sao chép thông số đã lưu.</output></div>
+<section id="compare" hidden><h2>So sánh các lần chạy</h2><p>Lưu tối đa 20 bộ gần nhất trong trình duyệt. Chọn một bộ để nạp lại thông số rồi chạy lại.</p><div class="scroll" id="saved"></div></section>
+<div id="report" hidden>
+<section><h2 id="title"></h2><div id="stats" class="grid"></div><details><summary>Cấu hình đã chạy</summary><div class="grid" id="snapshot"></div></details></section>
+<section><h2>Vốn theo giá thị trường · USDT</h2><div id="equity"></div><h2>Sụt giảm từ đỉnh · %</h2><div id="draw"></div></section>
+<section><div class="row"><h2>Nến M15 và điểm khớp</h2><button id="prev">← Trước</button><button id="next">Sau →</button><small id="range"></small></div><div id="chart"></div><small>Di chuột để xem chi tiết. Mở / Thêm / TP / SL theo giá mô phỏng.</small></section>
+<section><div class="row"><h2>Lãi lỗ theo kỳ · USDT</h2><button id="daily">Ngày</button><button id="monthly">Tháng</button></div><div id="period" class="scroll"></div></section>
+<section><h2>Vị thế đã đóng</h2><div class="scroll" id="trades"></div></section>
+<section><h2>Nhật ký khớp lệnh và dời SL</h2><div class="scroll" id="events"></div></section>
+</div>
+<small>Tín hiệu khi đóng M15, vào từ phút kế tiếp. Nến 1 phút chạm cả SL và TP tính SL trước. LIMIT chỉ xét giá mở nếu thời gian còn dưới 60 giây, bỏ qua TP trong phút vừa khớp giữa nến. Đóng giả định cuối kỳ. Dùng bước giá và khối lượng hiện tại. Thanh lý ước tính theo giá giao dịch và tỷ lệ duy trì cố định, chưa mô phỏng sổ lệnh, phí thanh lý hoặc bậc ký quỹ. Kết quả lịch sử không đảm bảo lợi nhuận.</small>
+<script type="module" src="/bt/backtest-ui.mjs"></script></html>

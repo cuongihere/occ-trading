@@ -357,6 +357,12 @@ async function handleRequest(req,res){
  if(req.headers.origin&&!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.origin)){res.writeHead(403);return res.end('Local read-only access only');}
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.url==='/'){res.writeHead(302,{Location:'/binance'});return res.end();}
+ if(req.url==='/backtest'||['backtest-ui','backtest-worker','backtest','occ-signal-engine','occ-continuation','futures-sizing'].some(name=>req.url==='/bt/'+name+'.mjs')){
+  const html=req.url==='/backtest';
+  res.setHeader('Content-Type',html?'text/html;charset=utf-8':'text/javascript;charset=utf-8');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://fapi.binance.com");
+  return res.end(readFileSync(new URL('./'+(html?'backtest.html':req.url.slice(4)),import.meta.url)));
+ }
  if(req.url==='/binance'){res.setHeader('Content-Type','text/html;charset=utf-8');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'");return res.end(binancePreviewHtml);}
  if(req.url.startsWith('/occ-compare')){
   res.setHeader('Content-Type','text/html;charset=utf-8');
