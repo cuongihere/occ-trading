@@ -75,13 +75,11 @@ export class TelegramEntry{
   }
   const c=config;
   check(c&&(c.side==='BOTH'||c.side===side));
-  const text=[symbol+' '+side+' · M15 '+signal.candleClose,
+  const text=[
    c.marginUSDT+' USDT × '+c.leverage+' · ISOLATED · '+c.entryMode,
    'SL '+c.slPercent+'% · TP '+[c.tp1Val,c.tp2Val,c.tp3Val].join('/')+' '+c.tpMode,
    'Chốt '+c.tp1Qty+'% / '+c.tp2Qty+'% / còn lại · Dời SL '+(c.stepStopEnabled?'đệm '+c.stepStopBufferPct+'%':'OFF'),
-   'Đảo chiều '+(c.reverseOnSignal?'ON':'OFF')+' · Tiếp diễn '+(c.continuationEnabled?c.continuationMarginUSDT+' USDT × tối đa '+c.continuationMaxAdds:'OFF'),
-   'Giá kiểm tra lệch tối đa 0,5% so với nến đóng. Hạn 120 giây từ lúc đóng nến.',
-   'Xác nhận sẽ gửi lệnh Futures thật và bật AUTO cho cả tín hiệu sau đến khi bạn tắt AUTO.'];
+   'Đảo chiều '+(c.reverseOnSignal?'ON':'OFF')+' · Tiếp diễn '+(c.continuationEnabled?c.continuationMarginUSDT+' USDT × tối đa '+c.continuationMaxAdds:'OFF')];
   if(c.entryMode!=='MARKET')text.splice(2,0,c.limitBasis+' · lệch '+c.limitOffsetPct+'% · '+c.limitWaitSeconds+'s');
   return {signal,s,epoch:s?.armEpoch??0,account:this.account(),stop:p.telegramEpoch,
    start:p.monotonicClock(),age:p.clock()-signal.time,config:JSON.stringify(c),text:text.join('\n')};

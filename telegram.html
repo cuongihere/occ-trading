@@ -17,13 +17,13 @@ body{margin:5vh auto;padding:0 18px;max-width:800px;background:#09111a;color:#e1
 <section><h2>2 · Trạng thái quét</h2>
 <b id="state"></b><progress id="bar" max="1" value="0"></progress>
 <p id="stats"></p><p id="err"></p>
-<p>Lần đầu chỉ đồng bộ. Khi nến M15 mới đóng, bot gom tín hiệu LONG/SHORT thành các tin nhắn có nút chọn từng mã. Bấm 📈 TradingView để xem biểu đồ M15 của từng mã. Nút chọn và xác nhận cùng hết hạn sau 120 giây tính từ lúc đóng nến. Bấm Gửi tin thử để kiểm tra biểu đồ NEARUSDT.</p>
+<p>Lần đầu chỉ đồng bộ. Khi nến M15 mới đóng, bot gom tín hiệu LONG/SHORT thành các tin nhắn có nút chọn từng mã. Bấm 📈 TradingView để xem biểu đồ M15 của từng mã. Nút chọn và vào lệnh hết hạn sau 120 giây tính từ lúc đóng nến. Bấm Gửi tin thử để kiểm tra biểu đồ NEARUSDT.</p>
 <p>Khởi động lại OCC cần bấm Kết nối và quét. Có thể đóng tab Telegram khi OCC vẫn chạy.</p></section>
 <section><h2>3 · Đặt lệnh Futures qua Telegram</h2>
 <strong id="permission"></strong>
-<p>Khi tắt, Chọn chỉ mở mã trên màn hình Giao dịch. Khi bật, tín hiệu mới có nút Xem lệnh và xác nhận giao dịch thật. Mã mới cần cấu hình mặc định. Mã đã cài riêng giữ thông số riêng.</p>
+<p>Khi tắt, Chọn chỉ mở mã trên màn hình Giao dịch. Khi bật, bấm Vào LONG hoặc Vào SHORT sẽ gửi ngay yêu cầu đặt lệnh Futures thật và bật AUTO cho các tín hiệu sau. Không hỏi lại trên Telegram. Mã mới cần cấu hình mặc định. Mã đã cài riêng giữ thông số riêng.</p>
 <p>App thêm mã trước khi kiểm tra giá và vị thế. Nếu kiểm tra thất bại, mã có thể vẫn nằm trong danh sách với AUTO tắt. Tắt quyền Telegram không hủy lệnh hoặc tắt AUTO đã bật.</p>
-<button id="trade-on">Bật đặt lệnh thật trong phiên</button> <button id="trade-off">Tắt quyền đặt lệnh</button></section>
+<button id="trade-on">Bật đặt lệnh thật một chạm trong phiên</button> <button id="trade-off">Tắt quyền đặt lệnh</button></section>
 <section><h2>4 · Quản lý AUTO từ Telegram</h2>
 <strong id="manage-state"></strong>
 <p>Gửi <b>/auto</b> trong chat riêng để xem danh sách, tắt AUTO hoặc tắt và xóa từng mã. Quyền này độc lập với quyền vào lệnh và hết hiệu lực khi dừng Telegram hoặc khởi động lại OCC.</p>
@@ -57,10 +57,10 @@ async function refresh(){
 for(const action of ['start','test','stop','forget','trade-on','trade-off','manage-on','manage-off'])$(action).onclick=async()=>{
  if(busy||action==='forget'&&!confirm('Dừng quét và xóa token đã lưu?'))return;
  if(action==='manage-on'&&!confirm('Cho phép chat '+chat+' xem danh sách, tắt AUTO, hủy LIMIT vào lệnh đang chờ và xóa mã đã sạch?'))return;
- if(action==='trade-on'&&!confirm('Cho phép chat riêng '+chat+' xác nhận lệnh Binance Futures thật, thiết lập ISOLATED, đòn bẩy và bật AUTO cho các tín hiệu sau?'))return;
+ if(action==='trade-on'&&!confirm('Cho phép chat riêng '+chat+' đặt lệnh Binance Futures thật bằng một lần bấm, không hỏi lại, thiết lập ISOLATED, đòn bẩy và bật AUTO cho các tín hiệu sau?'))return;
  busy=true;$('msg').textContent='Đang xử lý…';
  try{
-  const body=['trade-on','manage-on'].includes(action)?{action,chat,confirm:true}:{action};
+  const body=['trade-on','manage-on'].includes(action)?{action,chat,confirm:true,oneTap:action==='trade-on'}:{action};
   if(action==='start'){body.token=$('token').value.trim();body.remember=$('remember').checked;}
   $('token').value='';
   const r=await fetch('/control/telegram',{method:'POST',headers:{'Content-Type':'application/json','x-occ-local':'1'},body:JSON.stringify(body)});
