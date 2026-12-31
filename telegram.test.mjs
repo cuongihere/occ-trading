@@ -79,3 +79,38 @@ test('Each Telegram chart links to its own Binance perpetual M15 without selecti
  assert.deepEqual(log.at(-1).p.reply_markup.inline_keyboard,[[rows[0][1]]]);
  assert.equal(app.selection,null);
 });
+
+test('Trade requires a fresh owner confirmation on the preview, once, and revokes on stop',async()=>{
+ const {app,pair,log,now,advance}=fixture(),account={};
+ let trades=0;
+ app.trader={account:()=>account,preview:signal=>({signal,text:'preview'}),
+  execute:async(t,current)=>{current();trades++;return 'ok';}};
+ await pair();
+ const grant={action:'trade-on',chat:'123456',confirm:true};
+ await assert.rejects(app.control({...grant,chat:'999'}));
+ await app.control(grant);
+ const tap=(data,message_id,id=123456)=>app.update({callback_query:{data,from:{id},message:{message_id,chat:{type:'private',id:123456}}}});
+ const offer=async symbol=>{
+  app.enqueue({symbol,time:now(),side:'SHORT',candleClose:100});
+  await app.flush();
+  const pick=log.at(-1).p.reply_markup.inline_keyboard[0][0].callback_data;
+  await tap(pick,log.length);
+  return [log.at(-1).p.reply_markup.inline_keyboard[0][0].callback_data,log.length];
+ };
+ const [data,m]=await offer('ETHUSDT');
+ await tap(data,m,42);await tap(data,m-1);
+ assert.equal(trades,0);
+ await Promise.all([tap(data,m),tap(data,m)]);
+ assert.equal(trades,1);
+ advance(2000);
+ const cancel=await offer('BTCUSDT');
+ await tap(cancel[0].replace('trade:','cancel:'),cancel[1]);await tap(...cancel);
+ advance(2000);
+ const old=await offer('NEARUSDT');
+ advance(120000);await tap(...old);
+ const revoked=await offer('DOTUSDT');
+ await app.control({action:'trade-off'});await tap(...revoked);
+ assert.equal(trades,1);
+ await app.control(grant);await app.control({action:'stop'});
+ assert.equal(app.status().trading,false);
+});

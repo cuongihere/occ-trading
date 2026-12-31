@@ -22,24 +22,34 @@ async function api(token,method,body,signal){
  return result.result;
 }
 export class TelegramOCC{
- constructor({dir,clock=Date.now,send=api,vault=new WindowsCredentialVault(resolve(dir,'telegram.dpapi')),profile=()=>null,configured=()=>false}){
-  this.clock=clock;this.send=send;this.vault=vault;this.configured=configured;this.profile=profile;
+ constructor({dir,trader=null,clock=Date.now,send=api,vault=new WindowsCredentialVault(resolve(dir,'telegram.dpapi')),profile=()=>null,configured=()=>false}){
+  this.trader=trader;this.clock=clock;this.send=send;this.vault=vault;this.configured=configured;this.profile=profile;
   this.error='';this.reset();
  }
  reset(){
   this.abort?.abort();this.market?.stop();this.abort=new AbortController();
-  this.token=null;this.chat=null;this.pair=null;this.pending=new Map();this.queue=[];
+  this.grant=null;this.tickets=new Map();this.offered=new Map();this.token=null;this.chat=null;this.pair=null;this.pending=new Map();this.queue=[];
   this.offset=0;this.selection=null;this.market=null;this.polling=false;this.sending=false;
   this.nextPoll=0;this.nextSend=0;this.sent=0;
  }
  call(method,body){return this.send(this.token,method,body,this.abort.signal);}
+ trading(){
+  if(this.grant&&this.grant.account!==this.trader.account())this.grant=null;
+  return !!this.grant;
+ }
  status(){
-  return {connected:!!this.chat,stored:this.vault.exists(),enabled:!!this.market,
+  return {trading:this.trading(),chat:this.chat,connected:!!this.chat,stored:this.vault.exists(),enabled:!!this.market,
    pairing:!!this.pair,username:this.username,stats:this.market?.stats,error:this.error,
    sent:this.sent,blocked:this.market?.blocked||0};
  }
  async control(p){
-  if(p.action==='forget'){this.reset();this.vault.delete();this.error='';this.username=null;}
+  if(p.action==='trade-off'){this.grant=null;this.tickets.clear();}
+  else if(p.action==='trade-on'){
+   const account=this.trader?.account();
+   if(!account||!this.chat||p.chat!==this.chat||p.confirm!==true)throw Error('Kiểm tra chat đã ghép và kết nối Binance Futures thật');
+   this.grant={account};this.tickets.clear();
+  }
+  else if(p.action==='forget'){this.reset();this.vault.delete();this.error='';this.username=null;}
   else if(p.action==='stop'){this.reset();this.error='';}
   else if(p.action==='start'){
    if(this.token)throw Error('Dừng phiên Telegram trước khi kết nối lại');
@@ -74,11 +84,16 @@ export class TelegramOCC{
  enqueue(signal){
   if(!this.chat||signal.time>this.clock()||this.clock()-signal.time>=120000)return;
   const id=nonce();
-  this.pending.set(id,{...signal});this.queue.push(id);
+  const key=signal.symbol+':'+signal.time;
+  if(this.offered.has(key))return;
+  this.offered.set(key,signal.time);
+  this.pending.set(id,{...signal,grant:this.trading()?this.grant:null});this.queue.push(id);
  }
  async flush(){
   if(this.sending||!this.chat||this.clock()<this.nextSend)return;
   for(const [id,s] of this.pending)if(this.clock()-s.time>=120000)this.pending.delete(id);
+  for(const [key,time] of this.offered)if(this.clock()-time>=120000)this.offered.delete(key);
+  for(const [key,t] of this.tickets)if(this.clock()-t.time>=120000)this.tickets.delete(key);
   const ids=this.queue.splice(0,8).filter(id=>this.pending.has(id));
   if(!ids.length)return;
   this.sending=true;
@@ -87,8 +102,8 @@ export class TelegramOCC{
    const rows=ids.map(id=>this.pending.get(id));
    const text=['OCC · M15 · '+vn(rows[0].time)+' VN',...rows.map(s=>
     (s.side==='LONG'?'🟢 ':'🔴 ')+s.symbol+' '+s.side+' · '+s.candleClose),
-    'Chọn mã trên máy OCC · hiệu lực 120 giây từ lúc đóng nến.'].join('\n');
-   const reply_markup={inline_keyboard:rows.map((s,i)=>[{text:'Chọn '+s.symbol+' · '+s.side,callback_data:'pick:'+ids[i]},chartButton(s.symbol)])};
+    'Chọn mã để xem · hiệu lực 120 giây từ lúc đóng nến.'].join('\n');
+   const reply_markup={inline_keyboard:rows.map((s,i)=>[{text:(s.grant?'Xem lệnh ':'Chọn ')+s.symbol+' · '+s.side,callback_data:'pick:'+ids[i]},chartButton(s.symbol)])};
    const sent=await this.call('sendMessage',{chat_id:this.chat,text,reply_markup});
    if(generation===this.abort){
     for(const s of rows)s.messageId=sent.message_id;
@@ -96,6 +111,36 @@ export class TelegramOCC{
    }
   }catch(e){if(generation===this.abort)this.error=e.message+' · Không gửi được '+ids.length+' tín hiệu';}
   finally{if(generation===this.abort){this.sending=false;this.nextSend=this.clock()+1050;}}
+ }
+ async tradeCallback(cb,item,action){
+  const generation=this.abort,grant=item.grant;
+  const current=()=>{
+   if(!this.trading()||grant!==this.grant||generation!==this.abort||
+      this.clock()<item.time||this.clock()-item.time>=120000)throw Error('Hết hạn');
+  };
+  const answer=text=>this.call('answerCallbackQuery',{callback_query_id:cb.id,text,show_alert:true});
+  try{current();}catch{return answer('Quyền đặt lệnh đã thay đổi hoặc tín hiệu hết hạn');}
+  if(action==='cancel')return answer('Đã hủy yêu cầu');
+  if(action==='pick'){
+   const {grant:unused,messageId,...signal}=item;
+   let ticket;
+   try{ticket=this.trader.preview(signal);}
+   catch{return answer('Không thể vào lệnh. Kiểm tra AUTO, vị thế, chiều và cấu hình mặc định trên OCC.');}
+   await answer('Xem thông số trong tin tiếp theo. Chưa gửi lệnh.');
+   if(generation!==this.abort||grant!==this.grant)return;
+   const id=nonce();
+   const sent=await this.call('sendMessage',{chat_id:this.chat,text:ticket.text,
+    reply_markup:{inline_keyboard:[[{text:'Xác nhận '+signal.side+' '+signal.symbol+' + AUTO',callback_data:'trade:'+id}],
+     [{text:'Hủy',callback_data:'cancel:'+id},chartButton(signal.symbol)]]}});
+   if(generation===this.abort&&grant===this.grant)
+    this.tickets.set(id,{ticket,grant,time:item.time,messageId:sent.message_id});
+   return;
+  }
+  await answer('OCC đang kiểm tra lệnh. Không gửi lại.');
+  let result;
+  try{current();result=await this.trader.execute(item.ticket,current);}
+  catch{result='Chưa xác nhận thành công. Kiểm tra Binance, AUTO và nhật ký OCC trước khi thao tác tiếp.';}
+  if(generation===this.abort)await this.call('sendMessage',{chat_id:this.chat,text:item.ticket.signal.symbol+' '+item.ticket.signal.side+' · '+result});
  }
  async update(u){
   const m=u.message;
@@ -109,11 +154,13 @@ export class TelegramOCC{
   }
   const cb=u.callback_query;
   if(!cb)return;
-  const id=/^pick:([a-f0-9]{24})$/.exec(cb.data)?.[1],s=this.pending.get(id);
+  const [,action,id]=/^(pick|trade|cancel):([a-f0-9]{24})$/.exec(cb.data)||[];
+  const items=action==='pick'?this.pending:this.tickets,s=items.get(id);
   const allowed=this.chat&&cb.message?.chat?.type==='private'&&String(cb.from?.id)===this.chat&&String(cb.message.chat.id)===this.chat;
   let text='Nút không hợp lệ hoặc đã hết hạn';
   if(allowed&&s&&s.messageId&&s.messageId===cb.message.message_id&&this.clock()>=s.time&&this.clock()-s.time<120000){
-   this.pending.delete(id);
+   items.delete(id);
+   if(s.grant)return this.tradeCallback(cb,s,action);
    this.selection={id,symbol:s.symbol,time:s.time,side:s.side,price:s.candleClose};
    const c=this.profile(s.symbol);
    text=this.configured(s.symbol)?'Đã chọn '+s.symbol+' trên OCC. Chưa gửi lệnh.':

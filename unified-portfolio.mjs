@@ -36,7 +36,7 @@ export class UnifiedPortfolio{
   this.pnlArchives=new Map();
   this.onMarketQuote=onMarketQuote;this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
   this.entryComparisons=entryComparisons;this.comparisonMarkets=new Map();
-  this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
+  this.telegramEpoch=0;this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
   this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();this.watchRetries=new WeakMap();
   this.lastScanAt=null;this.events=[];this.configError=null;
@@ -301,12 +301,15 @@ export class UnifiedPortfolio{
   if(!market)throw Error(symbol+' không phải USDT Perpetual đang giao dịch trên Binance');
   return market;
  }
- async add(symbol){
+ async add(symbol,assertCurrent=()=>{}){
   symbol=String(symbol||'').trim().toUpperCase();
   if(!validSymbol(symbol)||symbol==='BTCUSDT')throw Error('Nhập mã USDT Perpetual khác BTCUSDT');
   if(this.peers.has(symbol))return this.status();
   if(this.rows.length>=MAX_ADDITIONAL_SYMBOLS)throw Error('Tối đa '+MAX_ADDITIONAL_SYMBOLS+' coin bổ sung để kiểm soát Binance rate limit');
   await this.verifyContract(symbol);
+  assertCurrent();
+  if(this.peers.has(symbol))return this.status();
+  if(this.rows.length>=MAX_ADDITIONAL_SYMBOLS)throw Error('Đã đủ số mã theo dõi');
   this.pnlArchives.delete(symbol);
   const peer=this.createPeer(symbol);
   if(existsSync(peer.ledgerPath)){
@@ -520,6 +523,7 @@ export class UnifiedPortfolio{
   return this.status();
  }
  async disableAll(){
+  this.telegramEpoch++;
   const issues=[];
   for(const [symbol,s] of this.sessions()){
    s.disarm();

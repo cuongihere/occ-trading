@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {existsSync,mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {TelegramEntry} from './telegram-entry.mjs';
 import {TelegramOCC} from './telegram.mjs';
 import {openTests} from './backtest-store.mjs';
 import {DatabaseSync} from 'node:sqlite';
@@ -49,7 +50,7 @@ const browserFutures=new BrowserFutures({dataDir:dir});
 const entryComparisons=new EntryComparisons(dir);
 const quoteStream=new MarketQuoteStream(symbol=>portfolio.marketSnapshot(symbol));
 const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,entryComparisons,onMarketQuote:symbol=>quoteStream.publish(symbol)});
-const telegram=new TelegramOCC({dir,configured:s=>!!portfolio.get(s),profile:symbol=>{
+const telegram=new TelegramOCC({dir,trader:new TelegramEntry(portfolio),configured:s=>!!portfolio.get(s),profile:symbol=>{
  const s=portfolio.get(symbol);
  if(s)return {...s.config,shared:!!(s.inheritDefault&&portfolio.defaultConfig)};
  if(existsSync(resolve(dir,'futures-'+symbol+'-settings.json')))return null;
