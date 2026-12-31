@@ -3,6 +3,12 @@ import {resolve} from 'node:path';
 import {WindowsCredentialVault} from './futures-credential-vault.mjs';
 import {TelegramMarket} from './telegram-market.mjs';
 const nonce=()=>randomBytes(12).toString('hex');
+function chartButton(symbol){
+ const url=new URL('https://www.tradingview.com/chart/');
+ url.searchParams.set('symbol','BINANCE:'+symbol+'.P');
+ url.searchParams.set('interval','15');
+ return {text:'📈 TradingView',url:url.href};
+}
 const vn=t=>new Date(t+25200000).toISOString().slice(11,16);
 async function api(token,method,body,signal){
  let result;
@@ -56,7 +62,7 @@ export class TelegramOCC{
    }catch(e){if(generation===this.abort)this.reset();throw e;}
   }else if(p.action==='test'){
    if(!this.chat)throw Error('Chưa ghép Telegram');
-   await this.call('sendMessage',{chat_id:this.chat,text:'OCC · Đã kết nối. Nút chọn mã chỉ gửi lựa chọn về máy chạy OCC.'});
+   await this.call('sendMessage',{chat_id:this.chat,text:'OCC · Tin thử NEARUSDT M15. Bấm TradingView để xem biểu đồ. Không có lệnh nào được gửi.',reply_markup:{inline_keyboard:[[chartButton('NEARUSDT')]]}});
   }else throw Error('Thao tác Telegram không hợp lệ');
   return this.status();
  }
@@ -82,7 +88,7 @@ export class TelegramOCC{
    const text=['OCC · M15 · '+vn(rows[0].time)+' VN',...rows.map(s=>
     (s.side==='LONG'?'🟢 ':'🔴 ')+s.symbol+' '+s.side+' · '+s.candleClose),
     'Chọn mã trên máy OCC · hiệu lực 120 giây từ lúc đóng nến.'].join('\n');
-   const reply_markup={inline_keyboard:rows.map((s,i)=>[{text:'Chọn '+s.symbol+' · '+s.side,callback_data:'pick:'+ids[i]}])};
+   const reply_markup={inline_keyboard:rows.map((s,i)=>[{text:'Chọn '+s.symbol+' · '+s.side,callback_data:'pick:'+ids[i]},chartButton(s.symbol)])};
    const sent=await this.call('sendMessage',{chat_id:this.chat,text,reply_markup});
    if(generation===this.abort){
     for(const s of rows)s.messageId=sent.message_id;

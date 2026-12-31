@@ -63,3 +63,19 @@ test('Scanner: no warmup signal, live M15 once per contract, no Square daily lim
  assert.equal(out.length,24);assert.equal(out[0].side,'LONG');assert.equal(new Set(out.map(x=>x.symbol)).size,24);
  scan.stop();now+=M15;await scan.tick();assert.equal(out.length,24);
 });
+test('Each Telegram chart links to its own Binance perpetual M15 without selecting a symbol',async()=>{
+ const {app,pair,log,now}=fixture();await pair();
+ const symbols=['NEARUSDT','1000PEPEUSDT','BTCUSDT'];
+ for(const symbol of symbols)app.enqueue({symbol,side:'LONG',time:now(),candleClose:2});
+ await app.flush();
+ const rows=log.at(-1).p.reply_markup.inline_keyboard;
+ assert.equal(rows.length,3);
+ for(const [i,[pick,chart]] of rows.entries()){
+  assert.match(pick.callback_data,/^pick:/);
+  assert.equal(chart.url,'https://www.tradingview.com/chart/?symbol=BINANCE%3A'+symbols[i]+'.P&interval=15');
+  assert.equal(chart.callback_data,undefined);
+ }
+ await app.control({action:'test'});
+ assert.deepEqual(log.at(-1).p.reply_markup.inline_keyboard,[[rows[0][1]]]);
+ assert.equal(app.selection,null);
+});
