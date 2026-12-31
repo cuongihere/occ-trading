@@ -1,4 +1,4 @@
-import {continuationHistory} from './futures-continuation.mjs';
+import {continuationHistory,hasContinuation} from './futures-continuation.mjs';
 // One-screen, per-symbol OCC trade coordinator. Reuses the same BrowserFutures,
 // OCCSignalEngine, LIMIT, reversal and exchange-side protection as BTCUSDT.
 // All futures mutations remain opt-in, symbol-scoped and fail-closed.
@@ -10,7 +10,7 @@ import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {EntryComparisonMarket} from './entry-comparison-market.mjs';
 import {BinanceFeed} from './server-feed.mjs';
 import {BtcMarketQuote} from './btc-market-quote.mjs';
-import {validateLiveConfig} from './futures-sizing.mjs';
+import {defaultLiveConfig,validateLiveConfig} from './futures-sizing.mjs';
 import {LiveStatsLedger,listOCCLedgers} from './binance-live-stats.mjs';
 import {activateSymbol,maintainAdoptedOrders} from './futures-symbol-auto.mjs';
 import {syncOCCPnlHistory} from './futures-live-history.mjs';
@@ -36,13 +36,14 @@ export class UnifiedPortfolio{
   this.pnlArchives=new Map();
   this.onMarketQuote=onMarketQuote;this.feedFactory=feedFactory;this.feeds=new Map();this.marketQuotes=new Map();
   this.entryComparisons=entryComparisons;this.comparisonMarkets=new Map();
-  this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
+  this.telegramEpoch=0;this.feedsStarted=false;this.maintenance=new Map();this.seenSignals=new Map();this.lastSignals=new Map();
   this.lock=Promise.resolve();this.busy=false;this.scanning=false;this.monitoring=false;
   this.reconcileSweep=null;this.reconciliationStopped=false;this.reconcileRetries=new WeakMap();this.watchRetries=new WeakMap();
   this.lastScanAt=null;this.events=[];this.configError=null;
   const saved=existsSync(this.file)?JSON.parse(readFileSync(this.file,'utf8')):{symbols:[]};
   if(!Array.isArray(saved.symbols)||saved.symbols.length>MAX_ADDITIONAL_SYMBOLS)
    throw Error('Invalid unified symbols file: manual review required');
+  this.defaultConfig=saved.defaultConfig?this.validateDefault(saved.defaultConfig):null;
   this.rows=[];this.btcSelected=saved.btcSelected===true;
   for(const row of saved.symbols){
    if(!validSymbol(row.symbol)||row.symbol==='BTCUSDT'||this.rows.some(x=>x.symbol===row.symbol))
@@ -50,6 +51,11 @@ export class UnifiedPortfolio{
    this.rows.push({symbol:row.symbol,selected:row.selected===true});
   }
   for(const row of this.rows)this.createPeer(row.symbol);
+  // BTC has no per-symbol override until its settings have been saved.
+  if(!existsSync(btc.path))btc.inheritDefault=true;
+  // For older peer files an explicit link is required: a copied config and
+  // a manual override cannot be reliably distinguished.
+  for(const s of this.sessions().values())if(s.inheritDefault&&this.defaultConfig)s.config={...this.defaultConfig};
   btc.managedOtherSymbols=()=>this.approvedOthers('BTCUSDT');
  }
  log(symbol,type,message){
@@ -230,10 +236,45 @@ export class UnifiedPortfolio{
   return {state:feed?.state||'disconnected',message:feed?.message||'',healthy,ready:healthy&&engine?.ready===true,
    lastCandleTime:engine?.lastCandleTime??null};
  }
- persist(){
+ validateDefault(config){
+  const keys=Object.keys(defaultLiveConfig);
+  if(!config||Object.keys(config).length!==keys.length||keys.some(k=>!Object.hasOwn(config,k)||
+     (typeof defaultLiveConfig[k]==='number'&&!(typeof config[k]==='number'||typeof config[k]==='string'&&config[k].trim()))))
+   throw Error('Cấu hình mặc định thiếu hoặc sai thông số OCC');
+  return validateLiveConfig(config);
+ }
+ assertDefaultEditable(s){
+  const a=s.account;
+  if(s.armed||s.autoEnableRequest||s.busy||s.halted||s.activeProtection||s.previousProtection||s.pendingLimit||
+     s.adoptedEntries||hasContinuation(s)||s.hasPendingStepStop()||
+     (a&&[a.positionBTC,a.openOrders,a.openAlgos].some(v=>Number(v)!==0)))
+   throw Error(s.symbol+' đang AUTO, bận hoặc còn vị thế/lệnh. Tắt AUTO và đối soát trước khi đổi cấu hình.');
+ }
+ saveDefault(config,expected){
+  const next=this.validateDefault(config);
+  if(JSON.stringify(expected)!==JSON.stringify(this.defaultConfig))throw Error('Mặc định đã thay đổi. Mở lại để kiểm tra.');
+  const linked=[...this.sessions().values()].filter(s=>s.inheritDefault);
+  for(const s of linked)this.assertDefaultEditable(s);
+  // One atomic file update for all linked symbols. Their own files retain
+  // the link flag and a fallback; custom saves replace it atomically.
+  this.persist(next);
+  this.defaultConfig=next;
+  for(const s of linked)s.config={...next};
+  return {config:next,updated:linked.map(s=>s.symbol)};
+ }
+ useDefault(symbol,expected){
+  const s=this.get(symbol);
+  if(!s||!this.defaultConfig)throw Error('Hãy lưu cấu hình mặc định trước.');
+  if(JSON.stringify(expected)!==JSON.stringify(this.defaultConfig))throw Error('Mặc định đã thay đổi. Vui lòng kiểm tra lại.');
+  this.assertDefaultEditable(s);
+  s.saveConfig(this.defaultConfig,{inheritDefault:true});
+  this.log(symbol,'CONFIG_SAVED','Đã chuyển sang dùng cấu hình mặc định');
+  return {symbol,config:s.config};
+ }
+ persist(defaultConfig=this.defaultConfig){
   mkdirSync(this.dir,{recursive:true,mode:0o700});
   const temp=this.file+'.pending';
-  writeFileSync(temp,JSON.stringify({symbols:this.rows,btcSelected:this.btcSelected},null,2),{mode:0o600});
+  writeFileSync(temp,JSON.stringify({symbols:this.rows,btcSelected:this.btcSelected,defaultConfig},null,2),{mode:0o600});
   renameSync(temp,this.file);
  }
  async fetchMarket(path,params={}){
@@ -260,12 +301,15 @@ export class UnifiedPortfolio{
   if(!market)throw Error(symbol+' không phải USDT Perpetual đang giao dịch trên Binance');
   return market;
  }
- async add(symbol){
+ async add(symbol,assertCurrent=()=>{}){
   symbol=String(symbol||'').trim().toUpperCase();
   if(!validSymbol(symbol)||symbol==='BTCUSDT')throw Error('Nhập mã USDT Perpetual khác BTCUSDT');
   if(this.peers.has(symbol))return this.status();
   if(this.rows.length>=MAX_ADDITIONAL_SYMBOLS)throw Error('Tối đa '+MAX_ADDITIONAL_SYMBOLS+' coin bổ sung để kiểm soát Binance rate limit');
   await this.verifyContract(symbol);
+  assertCurrent();
+  if(this.peers.has(symbol))return this.status();
+  if(this.rows.length>=MAX_ADDITIONAL_SYMBOLS)throw Error('Đã đủ số mã theo dõi');
   this.pnlArchives.delete(symbol);
   const peer=this.createPeer(symbol);
   if(existsSync(peer.ledgerPath)){
@@ -276,7 +320,11 @@ export class UnifiedPortfolio{
     try{ledger.markOCCPnlWindow('occ_pnl_archived_at',0);}finally{ledger.close();}
    }catch(error){this.log(symbol,'PNL_HISTORY_ERROR',error.message);}
   }
-  peer.saveConfig({...this.btc.config,stepStopEnabled:false,continuationEnabled:false}); // A new symbol requires its own stepped-stop opt-in.
+  try{
+   if(!existsSync(peer.path)||peer.inheritDefault){
+    peer.saveConfig(this.defaultConfig??{...this.btc.config,stepStopEnabled:false,continuationEnabled:false},{inheritDefault:true});
+   }
+  }catch(e){this.peers.delete(symbol);peer.close();throw e;}
   this.rows.push({symbol,selected:false});this.persist();
   if(this.feedsStarted)this.startFeed(symbol);
   this.log(symbol,'ADDED','Đã thêm coin; AUTO mặc định OFF');
@@ -286,11 +334,12 @@ export class UnifiedPortfolio{
   catch(e){this.log(symbol,'READONLY_CONNECT_FAILED',e.message);}
   return this.status();
  }
- async remove(symbol){
+ async remove(symbol,assertCurrent=()=>{}){
   const s=this.peers.get(symbol);
   if(!s)throw Error('Không có coin trong danh sách');
   const api=s.api;
   const assertRemovable=()=>{
+   assertCurrent();
    if(this.peers.get(symbol)!==s||s.armed||s.autoEnableRequest||s.busy||s.pendingLimit||s.adoptedEntries||s.activeProtection||s.previousProtection||s.halted)
     throw Error('Coin có vị thế hoặc checkpoint chưa đối soát; không được xóa');
    if(!api||s.api!==api)throw Error('Phải kết nối và xác minh Binance trước khi xóa coin');
@@ -328,6 +377,29 @@ export class UnifiedPortfolio{
   if(!yes)this.get(symbol).disarm();
   this.log(symbol,'AUTO_SELECTED',yes?'Đã chọn cho AUTO tổng':'Bỏ chọn AUTO; bảo vệ SL/TP giữ nguyên');
   return this.status();
+ }
+ applyBacktest(symbol,{confirmation,config,expected},btcPrice){
+  const s=this.get(symbol);
+  if(!s||confirmation!=='APPLY_'+symbol)throw Error('Xác nhận sai mã giao dịch');
+  if(s.armed||s.autoEnableRequest)throw Error('Tắt AUTO và hủy yêu cầu AUTO đang chờ của '+symbol+' trước khi nạp');
+  const a=s.account;
+  if(s.busy||s.activeProtection||s.previousProtection||s.pendingLimit||
+    (a&&[a.positionBTC,a.openOrders,a.openAlgos].some(v=>Number(v)!==0)))
+   throw Error(symbol+' đang bận hoặc còn vị thế/lệnh. Hãy đối soát trước khi nạp.');
+  const keys=Object.keys(defaultLiveConfig);
+  if(!config||Object.keys(config).length!==keys.length||
+     keys.some(k=>!Object.hasOwn(config,k)||typeof config[k]!==typeof defaultLiveConfig[k]))
+   throw Error('Bộ test thiếu hoặc sai thông số OCC');
+  const current={...defaultLiveConfig,...s.config};
+  if(keys.some(k=>current[k]!==expected?.[k]))throw Error('Cấu hình vừa thay đổi. Mở lại để kiểm tra.');
+  const next=validateLiveConfig(config);
+  if(symbol==='BTCUSDT'){
+   const preview=s.sizingPreview(next,btcPrice);
+   if(preview.status==='invalid')throw Error(preview.message);
+  }
+  s.saveConfig(next);
+  this.log(symbol,'CONFIG_SAVED','Đã nạp cấu hình OCC từ Backtest · AUTO OFF');
+  return {symbol,config:s.config};
  }
  configure(symbol,config){
   const s=this.get(symbol);
@@ -452,6 +524,7 @@ export class UnifiedPortfolio{
   return this.status();
  }
  async disableAll(){
+  this.telegramEpoch++;
   const issues=[];
   for(const [symbol,s] of this.sessions()){
    s.disarm();
@@ -635,7 +708,7 @@ export class UnifiedPortfolio{
    const s=this.get(row.symbol);const snapshot=s.snapshot();
    const signal=this.lastSignals.get(row.symbol);
    const event=signal?.id?s.events.findLast(e=>e.signalId===signal.id):null;
-   return {symbol:row.symbol,selected:row.selected,
+   return {symbol:row.symbol,selected:row.selected,inheritDefault:!!s.inheritDefault,
     armed:s.armed,credentialSaved:snapshot.credentialSaved,autoRequested:!!s.autoEnableRequest,autoWaitReason:s.autoEnableRequest?.reason,adoptedEntries:snapshot.adoptedEntries,connected:snapshot.connected,halted:s.halted,busy:s.busy,
     error:s.error,config:s.config,market:this.marketStatus(row.symbol),
     lastSignal:signal?{...signal,...(event?{status:event.type,message:event.message}:{})}:null,
@@ -648,7 +721,7 @@ export class UnifiedPortfolio{
      availableUSDT:s.account.availableUSDT
     }:null};
   });
-  return {rows,anyAuto:rows.some(x=>x.armed),armedCount:rows.filter(x=>x.armed).length,
+  return {rows,defaultConfig:this.defaultConfig,anyAuto:rows.some(x=>x.armed),armedCount:rows.filter(x=>x.armed).length,
    openPositions:rows.filter(x=>Math.abs(Number(x.account?.positionQty||0))>0).length,
    connected:!!this.btc.api,lastScanAt:this.lastScanAt,
    scanning:this.scanning,busy:this.busy,events:this.events.slice(-15),

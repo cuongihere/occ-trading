@@ -4,8 +4,11 @@ import {Worker} from 'node:worker_threads';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {mkdirSync,readFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {TelegramEntry} from './telegram-entry.mjs';
+import {TelegramOCC} from './telegram.mjs';
+import {openTests} from './backtest-store.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {OCCSignalEngine} from './occ-signal-engine.mjs';
 import {BinanceFeed} from './server-feed.mjs';
@@ -38,6 +41,8 @@ function readDashboardPnl(){
  }
  return dashboardPnlRead;
 }
+let testStore;
+const historyStore=()=>testStore??=openTests(resolve(dir,'backtests.sqlite'));
 const lock=new DatabaseSync(resolve(dir,'runner-lock.sqlite'));
 try{lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS lock_owner(id INTEGER);');}
 catch{console.error('Another OCC Futures process owns this data directory.');process.exit(1);}
@@ -45,6 +50,12 @@ const browserFutures=new BrowserFutures({dataDir:dir});
 const entryComparisons=new EntryComparisons(dir);
 const quoteStream=new MarketQuoteStream(symbol=>portfolio.marketSnapshot(symbol));
 const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,entryComparisons,onMarketQuote:symbol=>quoteStream.publish(symbol)});
+const telegram=new TelegramOCC({dir,trader:new TelegramEntry(portfolio),configured:s=>!!portfolio.get(s),profile:symbol=>{
+ const s=portfolio.get(symbol);
+ if(s)return {...s.config,shared:!!(s.inheritDefault&&portfolio.defaultConfig)};
+ if(existsSync(resolve(dir,'futures-'+symbol+'-settings.json')))return null;
+ return portfolio.defaultConfig?{...portfolio.defaultConfig,shared:true}:null;
+}});
 const liveSignalEngine=new OCCSignalEngine();
 const btcComparison=portfolio.comparisonMarket('BTCUSDT');
 const btcMarketQuote=new BtcMarketQuote();
@@ -233,10 +244,12 @@ async function handleRequest(req,res){
   try{
    let body='';
    readingBodies.add(req);
-   try{for await(const chunk of req){body+=chunk;if(body.length>4096)throw Error('Request too large');}}
+   try{for await(const chunk of req){body+=chunk;if(body.length>(req.url==='/control/backtests'?80000:4096))throw Error('Request too large');}}
    finally{readingBodies.delete(req);}
    if(closing){res.writeHead(409);return res.end(JSON.stringify({error:'Server OCC đang dừng.'}));}
    const p=JSON.parse(body||'{}');
+   if(req.url==='/control/telegram')return res.end(JSON.stringify(await telegram.control(p)));
+   if(req.url==='/control/backtests')return res.end(JSON.stringify(historyStore().update(p)));
    if(req.url==='/control/app/restart'||req.url==='/control/app/stop'){
     if(req.headers['x-occ-lifecycle']!==lifecycleToken){
      res.writeHead(403);return res.end(JSON.stringify({error:'Phiên điều khiển đã thay đổi. Tải lại ứng dụng.'}));
@@ -248,6 +261,9 @@ async function handleRequest(req,res){
     shutdown(state,0,acknowledged);
     return;
    }
+   if(req.url==='/control/unified/default-config'){
+    return res.end(JSON.stringify({ok:true,result:portfolio.saveDefault(p.config,p.expected)}));
+   }
    if(req.url.startsWith('/control/unified/')){
     const action=req.url.slice('/control/unified/'.length);
     const symbol=action==='add'?String(p.symbol||'').trim().toUpperCase():
@@ -256,6 +272,15 @@ async function handleRequest(req,res){
     if(action==='add')result=await portfolio.add(symbol);
     else if(action==='remove')result=await portfolio.remove(symbol);
     else if(action==='select')result=portfolio.select(symbol,p.enabled);
+    else if(action==='backtest-config'){
+     if(p.symbol!==symbol)throw Error('Cần mã chính xác từ Backtest');
+     const price=symbol==='BTCUSDT'?btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}).lastPrice:null;
+     result=portfolio.applyBacktest(symbol,p,price);
+    }
+    else if(action==='use-default'){
+     if(p.symbol!==symbol)throw Error('Thiếu mã cần áp dụng mặc định');
+     result=portfolio.useDefault(symbol,p.expected);
+    }
     else if(action==='config')result=portfolio.configure(symbol,p.config);
     else if(action==='on'){
      const price=symbol==='BTCUSDT'?
@@ -357,6 +382,23 @@ async function handleRequest(req,res){
  if(req.headers.origin&&!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.origin)){res.writeHead(403);return res.end('Local read-only access only');}
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.url==='/'){res.writeHead(302,{Location:'/binance'});return res.end();}
+ if(req.url==='/telegram'){
+  res.setHeader('Content-Type','text/html;charset=utf-8');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
+  return res.end(readFileSync(new URL('./telegram.html',import.meta.url)));
+ }
+ if(req.url==='/api/telegram'){
+  res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(telegram.status()));
+ }
+ if(req.url==='/api/backtests'){
+  res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(historyStore().list()));
+ }
+ if(req.url==='/backtest'||['backtest-sideway','backtest-scan','backtest-cache','backtest-ui','backtest-worker','backtest','occ-signal-engine','occ-continuation','futures-sizing'].some(name=>req.url==='/bt/'+name+'.mjs')){
+  const html=req.url==='/backtest';
+  res.setHeader('Content-Type',html?'text/html;charset=utf-8':'text/javascript;charset=utf-8');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://fapi.binance.com");
+  return res.end(readFileSync(new URL('./'+(html?'backtest.html':req.url.slice(4)),import.meta.url)));
+ }
  if(req.url==='/binance'){res.setHeader('Content-Type','text/html;charset=utf-8');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'");return res.end(binancePreviewHtml);}
  if(req.url.startsWith('/occ-compare')){
   res.setHeader('Content-Type','text/html;charset=utf-8');
@@ -414,7 +456,7 @@ async function handleRequest(req,res){
  }
  if(new URL(req.url,'http://localhost').pathname==='/api/unified/status'){
   res.setHeader('Content-Type','application/json;charset=utf-8');
-  return res.end(JSON.stringify(portfolio.status()));
+  return res.end(JSON.stringify({...portfolio.status(),telegramSelection:telegram.selection}));
  }
  if(new URL(req.url,'http://localhost').pathname.startsWith('/api/unified/')){
   res.setHeader('Content-Type','application/json;charset=utf-8');
@@ -493,6 +535,7 @@ periodically('LIMIT monitor',2500,()=>portfolio.pollLimits());
 periodically('Futures account refresh',25000,()=>browserFutures.refreshAccountOverview());
 periodically('Unified OCC monitor',15000,()=>portfolio.monitor());
 periodically('OCC auto reconciliation',15*60*1000,()=>portfolio.reconcileAll());
+periodically('Telegram OCC',500,()=>telegram.tick());
 periodically('Square List 1 Scanner',60000,()=>watchlistScanner.tick());
 periodically('Square ALL Scanner',60000,()=>allScanner.tick());
 periodically('Binance OCC history',60000,()=>browserFutures.refreshRealHistory());
@@ -526,6 +569,7 @@ async function finishShutdown(state,acknowledged){
  // Fence queued signals and stop new monitoring runs. A dispatched entry must
  // finish its protection/checkpoint before disconnecting its signed session.
  portfolio.stopFeeds();quoteStream.close();
+ telegram.reset();
  watchlistScanner.stop();allScanner.stop();
  for(const request of readingBodies)if(!request.complete)request.destroy();
  await Promise.allSettled([...activeWork,portfolio.lock,watchlistScanner.running,allScanner.running]);

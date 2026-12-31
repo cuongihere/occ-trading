@@ -764,3 +764,25 @@ test('Manual alt cancellation and rejected requests remain visible through accou
  await el('altManualClose').click();
  assert.equal(requests.length,1);assert.match(el('altActionStatus').textContent,/Chưa xác minh được phần vị thế NEARUSDT/);
 });
+
+test('Shared settings editor saves the profile independently, then explicitly links a symbol',async()=>{
+ const {el,rows,pick,requests,poll,operator}=await dashboardHarness();
+ for(const r of rows)r.config={...defaultLiveConfig};
+ await poll();pick('NEARUSDT');
+ el('defaultSettings').click();
+ assert.equal(el('coinApplyLeverage').hidden,true);
+ el('coinMargin').value='123';el('coinStepStopBufferPct').value='0,2';
+ operator.confirm=false;const n=requests.length;
+ await el('coinSave').click();assert.equal(requests.length,n);
+ operator.confirm=true;
+ const saving=el('coinSave').click(),req=requests.at(-1);
+ assert.equal(req.path,'/control/unified/default-config');
+ assert.equal(req.data.config.marginUSDT,123);
+ assert.equal(req.data.config.stepStopBufferPct,'0.2');
+ assert.equal(req.data.expected,null);
+ req.resolve({ok:true,result:{config:req.data.config,updated:[]}});await saving;
+ const linking=el('coinUseDefault').click(),link=requests.at(-1);
+ assert.equal(link.path,'/control/unified/use-default');assert.equal(link.data.symbol,'NEARUSDT');
+ link.resolve({ok:true,result:{symbol:'NEARUSDT',config:req.data.config}});await linking;
+ assert.equal(el('coinUseDefault').hidden,true);
+});

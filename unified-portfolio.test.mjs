@@ -210,3 +210,65 @@ test('Full per-symbol form accepts and persists comma SL buffer without changing
  assert.throws(()=>p.configure('ETHUSDT',{unknownSetting:1}),/trường/);
  assert.equal(eth.config.stepStopBufferPct,.2);
 });
+test('Backtest applies only the reviewed symbol and settings, never activates AUTO',async t=>{
+ const {p,btc,dir}=fixture(t);await p.add('ETHUSDT');
+ const eth=p.get('ETHUSDT'),original={...btc.config};
+ const payload={confirmation:'APPLY_ETHUSDT',expected:{...eth.config},config:{...eth.config,marginUSDT:250,stepStopEnabled:true,stepStopBufferPct:.2,continuationEnabled:true}};
+ assert.throws(()=>p.applyBacktest('BTCUSDT',payload),/sai mã/);
+ assert.throws(()=>p.applyBacktest('ETHUSDT',{...payload,config:{...payload.config,capital:10}}),/thông số/);
+ for(const [key,val] of [['autoEnableRequest',{}],['armed',true],['busy',true],['pendingLimit',{}],['account',{positionBTC:1,openOrders:0,openAlgos:0}]]){
+  const prior=eth[key];eth[key]=val;
+  assert.throws(()=>p.applyBacktest('ETHUSDT',payload),/AUTO|đối soát/);
+  eth[key]=prior;
+ }
+ assert.deepEqual(eth.config,payload.expected);
+ p.applyBacktest('ETHUSDT',payload);
+ assert.deepEqual(JSON.parse(readFileSync(eth.path)),payload.config);
+ assert.throws(()=>p.applyBacktest('ETHUSDT',payload),/vừa thay đổi/);
+ assert.deepEqual(btc.config,original);
+ assert.ok(!eth.armed&&!eth.autoEnableRequest);
+ p.applyBacktest('BTCUSDT',{...payload,confirmation:'APPLY_BTCUSDT',expected:original});
+ assert.deepEqual(btc.config,payload.config);assert.ok(!btc.armed);
+});
+
+test('Shared OCC defaults follow new symbols, respect overrides, support relinking and restart',async t=>{
+ const {p,btc,dir}=fixture(t);
+ const profile={...btc.config,marginUSDT:125,leverage:4,stepStopEnabled:true,stepStopBufferPct:'0,2',continuationEnabled:true,continuationMarginUSDT:45,reverseOnSignal:true};
+ p.saveDefault(profile,null);
+ await p.add('ETHUSDT');await p.add('SOLUSDT');
+ const eth=p.get('ETHUSDT'),sol=p.get('SOLUSDT');
+ assert.equal(eth.config.stepStopBufferPct,.2);assert.equal(eth.config.continuationEnabled,true);
+ assert.equal(eth.config.marginUSDT,125);assert.equal(eth.armed,false);
+ p.configure('SOLUSDT',{marginUSDT:70});
+ const changed=p.saveDefault({...profile,marginUSDT:250},p.defaultConfig);
+ assert.deepEqual(changed.updated,['BTCUSDT','ETHUSDT']);
+ assert.equal(sol.config.marginUSDT,70);assert.equal(eth.config.marginUSDT,250);
+ const reload=()=>new UnifiedPortfolio({dataDir:dir,btc:new BrowserFutures({dataDir:dir,credentialVault:vault()}),publicGet:p.publicGet});
+ const q=reload();
+ assert.equal(q.get('ETHUSDT').config.marginUSDT,250);assert.equal(q.get('SOLUSDT').config.marginUSDT,70);
+ q.useDefault('SOLUSDT',q.defaultConfig);
+ q.useDefault('BTCUSDT',q.defaultConfig);
+ assert.equal(q.btc.config.marginUSDT,250);
+ q.btc.setReverseOnSignal(false);
+ const r=reload();assert.equal(r.btc.inheritDefault,false);
+ assert.equal(r.get('SOLUSDT').inheritDefault,true);
+ r.saveDefault({...profile,marginUSDT:55},r.defaultConfig);
+ assert.equal(r.get('SOLUSDT').config.marginUSDT,55);assert.equal(r.btc.config.marginUSDT,250);
+});
+test('Default updates reject pending AUTO, stale profiles and busy accounts without partial changes',async t=>{
+ const {p,btc}=fixture(t);
+ await p.add('ETHUSDT');await p.add('SOLUSDT');
+ const eth=p.get('ETHUSDT'),sol=p.get('SOLUSDT'),old=eth.config;
+ const next={...btc.config,marginUSDT:100};
+ for(const [k,v] of [['armed',true],['autoEnableRequest',{}],['pendingLimit',{}],['account',{positionBTC:0,openOrders:1,openAlgos:0}]]){
+  const previous=sol[k];sol[k]=v;
+  assert.throws(()=>p.saveDefault(next,null),/SOLUSDT/);
+  assert.equal(p.defaultConfig,null);assert.deepEqual(eth.config,old);sol[k]=previous;
+ }
+ assert.throws(()=>p.saveDefault({...next,marginUSDT:0},null));
+ p.saveDefault(next,null);assert.throws(()=>p.saveDefault(next,null),/thay đổi/);
+ assert.equal(eth.config.marginUSDT,100);
+ p.applyBacktest('ETHUSDT',{expected:eth.config,config:{...next,marginUSDT:42},confirmation:'APPLY_ETHUSDT'});
+ assert.equal(eth.inheritDefault,false);
+ p.saveDefault({...next,marginUSDT:300},p.defaultConfig);assert.equal(eth.config.marginUSDT,42);
+});

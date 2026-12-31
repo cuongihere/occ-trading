@@ -122,3 +122,77 @@ test('ETH persisted protected checkpoint refuses blind resubmission after crash/
  assert.equal(next.activeProtection?.entry?.symbol,'ETHUSDT');
  assert.equal(fx.calls.filter(x=>x.method==='POST').length,originalCount);
 });
+
+import {UnifiedPortfolio} from './unified-portfolio.mjs';
+import {TelegramEntry} from './telegram-entry.mjs';
+test('Telegram new symbol uses saved default, verifies cross, protects MARKET and keeps AUTO',async t=>{
+ const dir=setup(t),fx=mock(),base=mock('BTCUSDT');
+ const btc=new BrowserFutures({dataDir:dir,credentialVault:vault(),transportFactory:()=>base.api});
+ await btc.connect({apiKey:'fake-key-123',apiSecret:'fake-secret-123',environment:'production'});
+ const time=Math.floor(Date.now()/900000)*900000,barTime=time-900000,symbol='ETHUSDT';
+ t.mock.method(Date,"now",()=>time+3000);
+ const p=new UnifiedPortfolio({dataDir:dir,btc,clock:()=>time+3000});
+ const create=p.createPeer.bind(p);
+ p.createPeer=k=>{const s=create(k);s.transportFactory=()=>fx.api;return s;};
+ p.publicGet=fx.api.get;p.feedsStarted=true;
+ let price=100;
+ p.startFeed=k=>p.attachMarket(k,{feed:{generation:1,now:p.clock,healthy:()=>true},
+  engine:{ready:true,history:[{time:barTime-900000,openSeries:101,closeSeries:100},
+   {time:barTime,close:100,openSeries:99,closeSeries:100}]},
+  quote:{snapshot:()=>({symbol,live:true,lastPrice:price,lastReceivedAt:Date.now()})}});
+ const trader=new TelegramEntry(p),signal={id:'test',time,barTime,symbol,side:'LONG',candleClose:100,eligible:true};
+ assert.throws(()=>trader.preview(signal));
+ p.saveDefault({...btc.config,marginUSDT:100,leverage:5},null);
+ const run=()=>trader.execute(trader.preview(signal),()=>{});
+ price=101;await assert.rejects(run());price=100;
+ const s=p.get(symbol);
+ assert.equal(s.armed,false);
+ const stale=trader.preview(signal);
+ await p.disableAll();
+ await assert.rejects(trader.execute(stale,()=>{}));
+ fx.state.qty=1;await assert.rejects(run());fx.state.qty=0;
+ assert.equal(fx.calls.filter(x=>x.method==='POST').length,0);
+ const changed=trader.preview(signal);
+ s.saveConfig({...s.config,marginUSDT:90});
+ await assert.rejects(trader.execute(changed,()=>{}));
+ s.saveConfig({...s.config,marginUSDT:100});
+ await assert.rejects(trader.execute(trader.preview(signal),()=>{
+  if(s.armed)throw Error('revoked');
+ }));
+ assert.equal(s.armed,false);
+ assert.equal(fx.orders.size,0);
+ assert.match(await run(),/AUTO ON/);
+ assert.equal(s.config.marginUSDT,100);
+ assert.equal(s.armed,true);assert.equal(p.rows[0].selected,true);
+ assert.equal(fx.algos.length,4);assert.equal(fx.orders.size,1);
+ assert.throws(()=>trader.preview(signal));
+});
+
+test('Telegram AUTO OFF preserves protection, rejects stale commands, removes only after verified flat',async t=>{
+ const dir=setup(t),fx=mock(),base=mock('BTCUSDT');
+ const btc=new BrowserFutures({dataDir:dir,credentialVault:vault(),transportFactory:()=>base.api});
+ await btc.connect({apiKey:'fake-key-123',apiSecret:'fake-secret-123',environment:'production'});
+ const p=new UnifiedPortfolio({dataDir:dir,btc});
+ const s=p.createPeer('ETHUSDT');
+ p.rows.push({symbol:s.symbol,selected:true});
+ s.transportFactory=()=>fx.api;
+ await p.connectPeer(s);
+ const trader=new TelegramEntry(p),row=()=>trader.autoRows()[1],ok=()=>{};
+ await s.arm('CHAP NHAN BTC FUTURES',100);
+ const stale=row();
+ await s.signal({side:'LONG',barTime:900000},true);
+ const qty=fx.state.qty;
+ assert.match(await trader.manage(row(),true,ok),/Chưa xóa/);
+ assert.equal(s.armed,false);assert.equal(p.get(s.symbol),s);
+ assert.equal(fx.state.qty,qty);assert.equal(fx.algos.length,4);
+ await assert.rejects(trader.manage(stale,true,ok));
+ await assert.rejects(trader.manage(trader.autoRows()[0],true,ok));
+ s.activeProtection=null;
+ assert.match(await trader.manage(row(),true,ok),/Chưa xóa/);
+ fx.state.qty=0;fx.algos.length=0;
+ let checks=0;
+ assert.match(await trader.manage(row(),true,()=>{if(++checks>2)throw Error('revoked');}),/Chưa xóa/);
+ assert.equal(p.get(s.symbol),s);
+ assert.match(await trader.manage(row(),true,ok),/Đã xóa/);
+ assert.equal(p.get(s.symbol),null);
+});
