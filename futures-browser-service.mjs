@@ -45,7 +45,9 @@ export class BrowserFutures{
   this.stepStopPath=resolve(this.dir,'futures-'+symbol+'-step-stop.json');
   this.reversalPath=resolve(this.dir,filename('futures-last-reversal.json','futures-'+symbol+'-last-reversal.json'));
   this.ledgerPath=resolve(this.dir,filename('binance-live-stats.sqlite','binance-'+symbol+'-live-stats.sqlite'));
-  this.config=validateLiveConfig(existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):DEFAULT);
+  const {inheritDefault,...local}=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):DEFAULT;
+  this.inheritDefault=inheritDefault===true;
+  this.config=validateLiveConfig(local);
   this.transportFactory=transportFactory||((params)=>new FuturesTransport(params));
   if(!btcOnly&&!credentialVault)throw Error('Non-BTC session requires a non-persisting credential adapter');
   this.vault=credentialVault||new WindowsCredentialVault(resolve(this.dir,'futures-api.dpapi.json'));
@@ -219,15 +221,19 @@ export class BrowserFutures{
   mkdirSync(this.dir,{recursive:true});
   const temp=this.path+'.tmp';
   writeFileSync(temp,JSON.stringify(next,null,2),{mode:0o600});renameSync(temp,this.path);
-  this.config=next;
+  this.config=next;this.inheritDefault=false;
   this.log('REVERSE_MODE',enabled?'ĐẢO CHIỀU ON: khi an toàn mới đảo theo tín hiệu OCC.':'ĐẢO CHIỀU OFF: giữ lệnh đến SL/TP.');
   return this.snapshot();
  }
- saveConfig(input){
+ saveConfig(input,{inheritDefault=false}={}){
   if(this.armed||this.busy||this.activeProtection||this.previousProtection||this.pendingLimit||hasContinuation(this))throw Error('Tắt Auto và xử lý hết LIMIT/vị thế Futures trước khi sửa cấu hình');
-  this.config=validateLiveConfig({stepStopEnabled:this.config.stepStopEnabled,stepStopBufferPct:this.config.stepStopBufferPct??0,...input});
+  const next=validateLiveConfig({stepStopEnabled:this.config.stepStopEnabled,stepStopBufferPct:this.config.stepStopBufferPct??0,...input});
+  delete next.inheritDefault;
   mkdirSync(this.dir,{recursive:true});
-  const temp=this.path+'.tmp';writeFileSync(temp,JSON.stringify(this.config,null,2),{mode:0o600});renameSync(temp,this.path);
+  const temp=this.path+'.tmp';
+  writeFileSync(temp,JSON.stringify(inheritDefault?{...next,inheritDefault:true}:next,null,2),{mode:0o600});
+  renameSync(temp,this.path);
+  this.config=next;this.inheritDefault=inheritDefault;
   return this.config;
  }
  saveIntent(record){

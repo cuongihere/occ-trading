@@ -1,4 +1,4 @@
-import {continuationHistory} from './futures-continuation.mjs';
+import {continuationHistory,hasContinuation} from './futures-continuation.mjs';
 // One-screen, per-symbol OCC trade coordinator. Reuses the same BrowserFutures,
 // OCCSignalEngine, LIMIT, reversal and exchange-side protection as BTCUSDT.
 // All futures mutations remain opt-in, symbol-scoped and fail-closed.
@@ -43,6 +43,7 @@ export class UnifiedPortfolio{
   const saved=existsSync(this.file)?JSON.parse(readFileSync(this.file,'utf8')):{symbols:[]};
   if(!Array.isArray(saved.symbols)||saved.symbols.length>MAX_ADDITIONAL_SYMBOLS)
    throw Error('Invalid unified symbols file: manual review required');
+  this.defaultConfig=saved.defaultConfig?this.validateDefault(saved.defaultConfig):null;
   this.rows=[];this.btcSelected=saved.btcSelected===true;
   for(const row of saved.symbols){
    if(!validSymbol(row.symbol)||row.symbol==='BTCUSDT'||this.rows.some(x=>x.symbol===row.symbol))
@@ -50,6 +51,11 @@ export class UnifiedPortfolio{
    this.rows.push({symbol:row.symbol,selected:row.selected===true});
   }
   for(const row of this.rows)this.createPeer(row.symbol);
+  // BTC has no per-symbol override until its settings have been saved.
+  if(!existsSync(btc.path))btc.inheritDefault=true;
+  // For older peer files an explicit link is required: a copied config and
+  // a manual override cannot be reliably distinguished.
+  for(const s of this.sessions().values())if(s.inheritDefault&&this.defaultConfig)s.config={...this.defaultConfig};
   btc.managedOtherSymbols=()=>this.approvedOthers('BTCUSDT');
  }
  log(symbol,type,message){
@@ -230,10 +236,45 @@ export class UnifiedPortfolio{
   return {state:feed?.state||'disconnected',message:feed?.message||'',healthy,ready:healthy&&engine?.ready===true,
    lastCandleTime:engine?.lastCandleTime??null};
  }
- persist(){
+ validateDefault(config){
+  const keys=Object.keys(defaultLiveConfig);
+  if(!config||Object.keys(config).length!==keys.length||keys.some(k=>!Object.hasOwn(config,k)||
+     (typeof defaultLiveConfig[k]==='number'&&!(typeof config[k]==='number'||typeof config[k]==='string'&&config[k].trim()))))
+   throw Error('Cấu hình mặc định thiếu hoặc sai thông số OCC');
+  return validateLiveConfig(config);
+ }
+ assertDefaultEditable(s){
+  const a=s.account;
+  if(s.armed||s.autoEnableRequest||s.busy||s.halted||s.activeProtection||s.previousProtection||s.pendingLimit||
+     s.adoptedEntries||hasContinuation(s)||s.hasPendingStepStop()||
+     (a&&[a.positionBTC,a.openOrders,a.openAlgos].some(v=>Number(v)!==0)))
+   throw Error(s.symbol+' đang AUTO, bận hoặc còn vị thế/lệnh. Tắt AUTO và đối soát trước khi đổi cấu hình.');
+ }
+ saveDefault(config,expected){
+  const next=this.validateDefault(config);
+  if(JSON.stringify(expected)!==JSON.stringify(this.defaultConfig))throw Error('Mặc định đã thay đổi. Mở lại để kiểm tra.');
+  const linked=[...this.sessions().values()].filter(s=>s.inheritDefault);
+  for(const s of linked)this.assertDefaultEditable(s);
+  // One atomic file update for all linked symbols. Their own files retain
+  // the link flag and a fallback; custom saves replace it atomically.
+  this.persist(next);
+  this.defaultConfig=next;
+  for(const s of linked)s.config={...next};
+  return {config:next,updated:linked.map(s=>s.symbol)};
+ }
+ useDefault(symbol,expected){
+  const s=this.get(symbol);
+  if(!s||!this.defaultConfig)throw Error('Hãy lưu cấu hình mặc định trước.');
+  if(JSON.stringify(expected)!==JSON.stringify(this.defaultConfig))throw Error('Mặc định đã thay đổi. Vui lòng kiểm tra lại.');
+  this.assertDefaultEditable(s);
+  s.saveConfig(this.defaultConfig,{inheritDefault:true});
+  this.log(symbol,'CONFIG_SAVED','Đã chuyển sang dùng cấu hình mặc định');
+  return {symbol,config:s.config};
+ }
+ persist(defaultConfig=this.defaultConfig){
   mkdirSync(this.dir,{recursive:true,mode:0o700});
   const temp=this.file+'.pending';
-  writeFileSync(temp,JSON.stringify({symbols:this.rows,btcSelected:this.btcSelected},null,2),{mode:0o600});
+  writeFileSync(temp,JSON.stringify({symbols:this.rows,btcSelected:this.btcSelected,defaultConfig},null,2),{mode:0o600});
   renameSync(temp,this.file);
  }
  async fetchMarket(path,params={}){
@@ -276,7 +317,11 @@ export class UnifiedPortfolio{
     try{ledger.markOCCPnlWindow('occ_pnl_archived_at',0);}finally{ledger.close();}
    }catch(error){this.log(symbol,'PNL_HISTORY_ERROR',error.message);}
   }
-  peer.saveConfig({...this.btc.config,stepStopEnabled:false,continuationEnabled:false}); // A new symbol requires its own stepped-stop opt-in.
+  try{
+   if(!existsSync(peer.path)||peer.inheritDefault){
+    peer.saveConfig(this.defaultConfig??{...this.btc.config,stepStopEnabled:false,continuationEnabled:false},{inheritDefault:true});
+   }
+  }catch(e){this.peers.delete(symbol);peer.close();throw e;}
   this.rows.push({symbol,selected:false});this.persist();
   if(this.feedsStarted)this.startFeed(symbol);
   this.log(symbol,'ADDED','Đã thêm coin; AUTO mặc định OFF');
@@ -658,7 +703,7 @@ export class UnifiedPortfolio{
    const s=this.get(row.symbol);const snapshot=s.snapshot();
    const signal=this.lastSignals.get(row.symbol);
    const event=signal?.id?s.events.findLast(e=>e.signalId===signal.id):null;
-   return {symbol:row.symbol,selected:row.selected,
+   return {symbol:row.symbol,selected:row.selected,inheritDefault:!!s.inheritDefault,
     armed:s.armed,credentialSaved:snapshot.credentialSaved,autoRequested:!!s.autoEnableRequest,autoWaitReason:s.autoEnableRequest?.reason,adoptedEntries:snapshot.adoptedEntries,connected:snapshot.connected,halted:s.halted,busy:s.busy,
     error:s.error,config:s.config,market:this.marketStatus(row.symbol),
     lastSignal:signal?{...signal,...(event?{status:event.type,message:event.message}:{})}:null,
@@ -671,7 +716,7 @@ export class UnifiedPortfolio{
      availableUSDT:s.account.availableUSDT
     }:null};
   });
-  return {rows,anyAuto:rows.some(x=>x.armed),armedCount:rows.filter(x=>x.armed).length,
+  return {rows,defaultConfig:this.defaultConfig,anyAuto:rows.some(x=>x.armed),armedCount:rows.filter(x=>x.armed).length,
    openPositions:rows.filter(x=>Math.abs(Number(x.account?.positionQty||0))>0).length,
    connected:!!this.btc.api,lastScanAt:this.lastScanAt,
    scanning:this.scanning,busy:this.busy,events:this.events.slice(-15),

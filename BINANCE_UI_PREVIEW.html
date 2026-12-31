@@ -972,6 +972,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
  <div class="symbolActions">
   <span id="telegramChoice" class="small" hidden></span>
   <input id="addSymbolInput" type="text" placeholder="XAU, BTC, ETH..." aria-label="Thêm mã Futures">
+  <button id="defaultSettings" type="button" class="minor">Cấu hình mặc định</button>
   <button id="addSymbolBtn" type="button" class="minor">+ Thêm mã</button>
   
   <button id="autoAllOff" type="button" class="minor" title="Chỉ tắt AUTO của tất cả coin; không đóng vị thế hoặc hủy STOP/TP trên Binance">DỪNG AUTO TẤT CẢ</button>
@@ -1274,6 +1275,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
  <p class="small">Cùng logic OCC BTC; mỗi mã có ký quỹ, leverage, SL/TP và checkpoint riêng. Không sửa khi vị thế/lệnh chưa đối soát.</p>
  <div id="coinSettingsMsg" class="small" style="color:#fac99a"></div>
  <div class="coinButtons">
+  <button id="coinUseDefault" type="button" class="minor" hidden>Dùng mặc định</button>
   <button id="coinCopyBTC" class="minor">Sao chép từ BTC</button>
   <button id="coinSave" class="primary">Lưu cấu hình</button>
   <button id="coinApplyLeverage" class="minor">Đồng bộ leverage Binance</button>
@@ -2125,7 +2127,16 @@ setInterval(squareRefresh,30000);
 // every additional symbol uses the SAME protected OCC executor and chart.
 const unifiedUI=(()=>{
  const el=id=>document.getElementById(id);
- let lastTelegramChoice=null;
+ let lastTelegramChoice=null,editingDefaults=false,expectedDefault=null;
+ function syncDefaultBTC(config){
+  clearTimeout(saveTimer);editingUntil=0;
+  applyConfig(config);setupLoaded=true;scheduleSizingValidation();
+  el('settingStatus').textContent='BTCUSDT · Đang dùng cấu hình mặc định';
+ }
+ function describeDefault(c){
+  return c.marginUSDT+' USDT × '+c.leverage+' · '+c.side+' · '+c.entryMode+' · SL '+c.slPercent+'% · TP '+[c.tp1Val,c.tp2Val,c.tp3Val].join('/')+(c.tpMode==='Percent'?'%':' điểm')+
+   ' · Đảo chiều '+(c.reverseOnSignal?'ON':'OFF')+' · Dời SL '+(c.stepStopEnabled?'ON':'OFF')+' · Tiếp diễn '+(c.continuationEnabled?'ON':'OFF');
+ }
  let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0,positionReadId=0,watchSignature='';
  let quoteStream=null,quoteExpiry=null;
  // Match the local WebSocket cache expiry even if the connection stalls silently.
@@ -2341,10 +2352,11 @@ const unifiedUI=(()=>{
   }
   const row=current();if(!row)return;
   renderReconcile();
-  el('selectedConfigSymbol').textContent=selected;
+  el('selectedConfigSymbol').textContent=selected+(row.inheritDefault&&model.defaultConfig?' · Mặc định':'');
   const exchangeConfig=binanceConfigText(row.account,row.connected);
   el('selectedExchangeConfig').textContent=exchangeConfig;
-  el('coinExchangeConfig').textContent=exchangeConfig;
+  if(!editingDefaults)el('coinExchangeConfig').textContent=exchangeConfig;
+  el('defaultSettings').textContent=model.defaultConfig?'Cấu hình mặc định':'Tạo cấu hình mặc định';
   const c=row.config;
   const latest=row.lastSignal;
   el('selectedChartLive').textContent=latest?
@@ -2391,7 +2403,7 @@ const unifiedUI=(()=>{
     const text=el('telegramChoice');text.hidden=false;
     text.textContent='Telegram · '+pick.symbol+' '+pick.side+' · '+pick.price;
     if(model.rows.some(x=>x.symbol===pick.symbol))choose(pick.symbol);
-    else {el('addSymbolInput').value=pick.symbol;text.textContent+=' · Cần thêm mã';}
+    else {el('addSymbolInput').value=pick.symbol;text.textContent+=model.defaultConfig?' · Thêm mã để dùng mặc định':' · Cần thêm mã';}
    }else if(!pick&&lastTelegramChoice){el('telegramChoice').hidden=true;lastTelegramChoice=null;}
    if(!model.rows.some(x=>x.symbol===selected)){selected='';choose('BTCUSDT');}
    render();
@@ -2465,30 +2477,84 @@ const unifiedUI=(()=>{
    limitOffsetPct:Number(el('coinLimitOffset').value),
    limitWaitSeconds:Number(el('coinLimitWait').value)};
  }
+ function settingsMode(common){
+  editingDefaults=common;
+  expectedDefault=model?.defaultConfig??null;
+  el('coinApplyLeverage').hidden=common;
+  el('coinExchangeConfig').hidden=common;
+  el('coinSave').textContent=common?'Lưu mặc định':'Lưu cấu hình riêng';
+  el('coinUseDefault').hidden=!expectedDefault||(!common&&current()?.inheritDefault);
+  el('coinUseDefault').textContent='Dùng mặc định cho '+selected;
+ }
+ el('defaultSettings').onclick=()=>{
+  if(!model||!current())return;
+  settingsMode(true);
+  el('coinSettingsTitle').textContent='Cấu hình mặc định · OCC';
+  fillCoinConfig(expectedDefault??current().config);
+  const linked=model.rows.filter(r=>r.inheritDefault).map(r=>r.symbol);
+  el('coinSettingsMsg').textContent=(expectedDefault?'':'Khởi tạo từ '+selected+' · Chưa lưu. ')+
+   'Áp dụng cho mã mới và các mã đang dùng mặc định. Giữ nguyên mã đã cài riêng. Đang liên kết: '+(linked.join(', ')||'chưa có mã');
+  el('coinSettingsDialog').showModal();
+ };
+ el('coinUseDefault').onclick=async()=>{
+  const symbol=selected,c=expectedDefault;
+  if(!c||!confirm('Chuyển '+symbol+' sang mặc định đã lưu? Các lần sửa mặc định sau cũng áp dụng cho mã này.\n'+describeDefault(c)))return;
+  try{
+   const {result}=await control('use-default',{symbol,expected:c});
+   if(symbol==='BTCUSDT')syncDefaultBTC(result.config);
+   if(!editingDefaults)fillCoinConfig(result.config);
+   el('coinUseDefault').hidden=true;
+   el('coinSettingsMsg').textContent=symbol+' đã dùng mặc định. AUTO không tự bật.';
+   await refresh();
+  }catch(e){el('coinSettingsMsg').textContent=e.message;}
+ };
  el('openCoinSettings').onclick=()=>{
+  settingsMode(false);
   if(selected==='BTCUSDT'){el('autoConfigDetails').open=true;return;}
   const row=current();if(!row)return;
-  el('coinSettingsTitle').textContent='Cài đặt riêng · '+selected;
+  el('coinSettingsTitle').textContent=(row.inheritDefault&&expectedDefault?'Đang dùng mặc định · ':'Cài đặt riêng · ')+selected;
   fillCoinConfig(row.config);
   el('coinSettingsMsg').textContent='';
   el('coinSettingsDialog').showModal();
  };
  el('coinSettingsClose').onclick=()=>el('coinSettingsDialog').close();
+ el('coinSettingsDialog').addEventListener('close',()=>{editingDefaults=false;});
  el('coinCopyBTC').onclick=()=>{
   const btc=model?.rows?.find(x=>x.symbol==='BTCUSDT');
   if(btc){fillCoinConfig(btc.config);el('coinSettingsMsg').textContent='Đã sao chép cấu hình BTC vào form; chưa lưu.';}
  };
  el('coinSave').onclick=async()=>{
+  if(editingDefaults){
+   const config=readCoinConfig(),linked=model.rows.filter(r=>r.inheritDefault).map(r=>r.symbol);
+   if(!confirm('Lưu mặc định cho mã mới'+(linked.length?' và '+linked.join(', '):'')+'?\n'+describeDefault(config)))return;
+   el('coinSave').disabled=true;
+   try{
+    const {result}=await control('default-config',{config,expected:expectedDefault});
+    expectedDefault=result.config;
+    if(result.updated.includes('BTCUSDT'))syncDefaultBTC(result.config);
+    el('coinUseDefault').hidden=result.updated.includes(selected);
+    el('coinSettingsMsg').textContent='Đã lưu mặc định cho mã mới'+(result.updated.length?' và '+result.updated.join(', '):'')+'. AUTO không tự bật.';
+    await refresh();
+   }catch(e){el('coinSettingsMsg').textContent=e.message;}
+   finally{el('coinSave').disabled=false;}
+   return;
+  }
   const symbol=selected;
   try{await control('config',{symbol,config:readCoinConfig()});
+   el('coinSettingsTitle').textContent='Cài đặt riêng · '+symbol;
+   el('coinUseDefault').hidden=!expectedDefault;
    el('coinSettingsMsg').textContent='Đã lưu thông số '+symbol+'; AUTO không tự bật.';
    await refresh();
   }catch(e){el('coinSettingsMsg').textContent=e.message;}
  };
  el('coinApplyLeverage').onclick=async()=>{
+  if(editingDefaults)return;
   const symbol=selected,leverage=Number(el('coinLeverage').value);
   if(!confirm('ÁP DỤNG '+leverage+'x LÊN BINANCE '+symbol+' THẬT? Chỉ thực hiện khi không có vị thế/lệnh mở.'))return;
-  try{await control('config',{symbol,config:readCoinConfig()});
+  try{
+   const input=readCoinConfig();
+   if(!current()?.inheritDefault||Object.entries(input).some(([k,v])=>String(current().config[k])!==String(v)))
+    await control('config',{symbol,config:input});
    await control('leverage',{symbol,requestedLeverage:leverage});
    el('coinSettingsMsg').textContent='Binance xác minh leverage '+symbol+' '+leverage+'x';
    await refresh();

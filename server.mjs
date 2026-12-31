@@ -4,7 +4,7 @@ import {Worker} from 'node:worker_threads';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {mkdirSync,readFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {TelegramOCC} from './telegram.mjs';
 import {openTests} from './backtest-store.mjs';
@@ -49,7 +49,12 @@ const browserFutures=new BrowserFutures({dataDir:dir});
 const entryComparisons=new EntryComparisons(dir);
 const quoteStream=new MarketQuoteStream(symbol=>portfolio.marketSnapshot(symbol));
 const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,entryComparisons,onMarketQuote:symbol=>quoteStream.publish(symbol)});
-const telegram=new TelegramOCC({dir,configured:s=>!!portfolio.get(s)});
+const telegram=new TelegramOCC({dir,configured:s=>!!portfolio.get(s),profile:symbol=>{
+ const s=portfolio.get(symbol);
+ if(s)return {...s.config,shared:!!(s.inheritDefault&&portfolio.defaultConfig)};
+ if(existsSync(resolve(dir,'futures-'+symbol+'-settings.json')))return null;
+ return portfolio.defaultConfig?{...portfolio.defaultConfig,shared:true}:null;
+}});
 const liveSignalEngine=new OCCSignalEngine();
 const btcComparison=portfolio.comparisonMarket('BTCUSDT');
 const btcMarketQuote=new BtcMarketQuote();
@@ -255,6 +260,9 @@ async function handleRequest(req,res){
     shutdown(state,0,acknowledged);
     return;
    }
+   if(req.url==='/control/unified/default-config'){
+    return res.end(JSON.stringify({ok:true,result:portfolio.saveDefault(p.config,p.expected)}));
+   }
    if(req.url.startsWith('/control/unified/')){
     const action=req.url.slice('/control/unified/'.length);
     const symbol=action==='add'?String(p.symbol||'').trim().toUpperCase():
@@ -267,6 +275,10 @@ async function handleRequest(req,res){
      if(p.symbol!==symbol)throw Error('Cần mã chính xác từ Backtest');
      const price=symbol==='BTCUSDT'?btcMarketQuote.snapshot({healthy:feed.healthy(),state:feed.state}).lastPrice:null;
      result=portfolio.applyBacktest(symbol,p,price);
+    }
+    else if(action==='use-default'){
+     if(p.symbol!==symbol)throw Error('Thiếu mã cần áp dụng mặc định');
+     result=portfolio.useDefault(symbol,p.expected);
     }
     else if(action==='config')result=portfolio.configure(symbol,p.config);
     else if(action==='on'){

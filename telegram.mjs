@@ -16,8 +16,8 @@ async function api(token,method,body,signal){
  return result.result;
 }
 export class TelegramOCC{
- constructor({dir,clock=Date.now,send=api,vault=new WindowsCredentialVault(resolve(dir,'telegram.dpapi')),configured=()=>false}){
-  this.clock=clock;this.send=send;this.vault=vault;this.configured=configured;
+ constructor({dir,clock=Date.now,send=api,vault=new WindowsCredentialVault(resolve(dir,'telegram.dpapi')),profile=()=>null,configured=()=>false}){
+  this.clock=clock;this.send=send;this.vault=vault;this.configured=configured;this.profile=profile;
   this.error='';this.reset();
  }
  reset(){
@@ -109,7 +109,10 @@ export class TelegramOCC{
   if(allowed&&s&&s.messageId&&s.messageId===cb.message.message_id&&this.clock()>=s.time&&this.clock()-s.time<120000){
    this.pending.delete(id);
    this.selection={id,symbol:s.symbol,time:s.time,side:s.side,price:s.candleClose};
-   text=this.configured(s.symbol)?'Đã chọn '+s.symbol+' trên OCC. Chưa gửi lệnh.':'Đã điền '+s.symbol+' trên OCC. Cần thêm mã và cài thông số.';
+   const c=this.profile(s.symbol);
+   text=this.configured(s.symbol)?'Đã chọn '+s.symbol+' trên OCC. Chưa gửi lệnh.':
+    'Đã điền '+s.symbol+' trên OCC. '+(c?'Bấm Thêm mã trên máy.':'Cần thêm mã và cài thông số.');
+   if(c)text+='\n'+(c.shared?'Mặc định':'Cài riêng')+' · '+c.marginUSDT+' USDT × '+c.leverage+' · SL '+c.slPercent+'%';
   }
   await this.call('answerCallbackQuery',{callback_query_id:cb.id,text,show_alert:true});
  }
