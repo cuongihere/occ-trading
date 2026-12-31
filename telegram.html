@@ -24,12 +24,20 @@ body{margin:5vh auto;padding:0 18px;max-width:800px;background:#09111a;color:#e1
 <p>Khi tắt, Chọn chỉ mở mã trên màn hình Giao dịch. Khi bật, tín hiệu mới có nút Xem lệnh và xác nhận giao dịch thật. Mã mới cần cấu hình mặc định. Mã đã cài riêng giữ thông số riêng.</p>
 <p>App thêm mã trước khi kiểm tra giá và vị thế. Nếu kiểm tra thất bại, mã có thể vẫn nằm trong danh sách với AUTO tắt. Tắt quyền Telegram không hủy lệnh hoặc tắt AUTO đã bật.</p>
 <button id="trade-on">Bật đặt lệnh thật trong phiên</button> <button id="trade-off">Tắt quyền đặt lệnh</button></section>
+<section><h2>4 · Quản lý AUTO từ Telegram</h2>
+<strong id="manage-state"></strong>
+<p>Gửi <b>/auto</b> trong chat riêng để xem danh sách, tắt AUTO hoặc tắt và xóa từng mã. Quyền này độc lập với quyền vào lệnh và hết hiệu lực khi dừng Telegram hoặc khởi động lại OCC.</p>
+<p>Tắt AUTO yêu cầu hủy LIMIT vào lệnh đang chờ, giữ vị thế và SL/TP. Chỉ xóa mã khi Binance xác nhận sạch lệnh và vị thế. BTCUSDT là mã hệ thống, chỉ có thể tắt AUTO.</p>
+<button id="manage-on">Bật quản lý AUTO trong phiên</button> <button id="manage-off">Tắt quyền quản lý</button></section>
 <script>
 const $=id=>document.getElementById(id);
 let busy=false;
 let chat;
 function show(s){
  chat=s.chat;
+ $('manage-state').textContent=s.managing?'Quản lý AUTO đang bật':'Quản lý AUTO đang tắt';
+ $('manage-on').disabled=!chat||s.managing;
+ $('manage-off').disabled=!s.managing;
  $('permission').textContent=(s.trading?'ĐẶT LỆNH THẬT BẬT':'Đặt lệnh tắt')+(chat?' · Chat ID '+chat:'');
  $('trade-on').disabled=!chat||s.trading;
  $('trade-off').disabled=!s.trading;
@@ -46,12 +54,13 @@ async function refresh(){
  try{const r=await fetch('/api/telegram');const data=await r.json();if(!busy)show(data);}
  catch{$('err').textContent='Mất kết nối với OCC';}
 }
-for(const action of ['start','test','stop','forget','trade-on','trade-off'])$(action).onclick=async()=>{
+for(const action of ['start','test','stop','forget','trade-on','trade-off','manage-on','manage-off'])$(action).onclick=async()=>{
  if(busy||action==='forget'&&!confirm('Dừng quét và xóa token đã lưu?'))return;
+ if(action==='manage-on'&&!confirm('Cho phép chat '+chat+' xem danh sách, tắt AUTO, hủy LIMIT vào lệnh đang chờ và xóa mã đã sạch?'))return;
  if(action==='trade-on'&&!confirm('Cho phép chat riêng '+chat+' xác nhận lệnh Binance Futures thật, thiết lập ISOLATED, đòn bẩy và bật AUTO cho các tín hiệu sau?'))return;
  busy=true;$('msg').textContent='Đang xử lý…';
  try{
-  const body=action==='trade-on'?{action,chat,confirm:true}:{action};
+  const body=['trade-on','manage-on'].includes(action)?{action,chat,confirm:true}:{action};
   if(action==='start'){body.token=$('token').value.trim();body.remember=$('remember').checked;}
   $('token').value='';
   const r=await fetch('/control/telegram',{method:'POST',headers:{'Content-Type':'application/json','x-occ-local':'1'},body:JSON.stringify(body)});

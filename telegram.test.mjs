@@ -114,3 +114,36 @@ test('Trade requires a fresh owner confirmation on the preview, once, and revoke
  await app.control(grant);await app.control({action:'stop'});
  assert.equal(app.status().trading,false);
 });
+
+test('/auto private management is independent of trading, bound to owner, message, consent and expiry',async()=>{
+ const {app,pair,log,advance}=fixture(),account={},actions=[];
+ app.trader={account:()=>account,autoRows:()=>[{symbol:'BTCUSDT',state:'ON',s:{}},{symbol:'ETHUSDT',state:'ON',s:{}}],
+  manage:async(row,remove,current)=>{current();actions.push([row.symbol,remove]);return 'done';}};
+ await pair();
+ const message={chat:{type:'private',id:123456},from:{id:123456},text:'/auto'};
+ const menu=async()=>{await app.update({message});return log.at(-1).p.reply_markup?.inline_keyboard;};
+ assert.equal(await menu(),undefined);
+ const grant={action:'manage-on',chat:'123456',confirm:true};
+ await assert.rejects(app.control({...grant,confirm:false}));
+ await app.control(grant);
+ assert.equal(app.status().trading,false);
+ const tap=(data,message_id,id=123456)=>app.update({callback_query:{id:'cb',data,from:{id},message:{message_id,chat:message.chat}}});
+ const choose=async()=>{
+  const rows=await menu();
+  assert.equal(rows[0].length,1);
+  const data=rows[1][1].callback_data,n=log.length;
+  await tap(data,n,123);await tap(data,n-1);await tap(data,n);
+  return [log.at(-1).p.reply_markup.inline_keyboard[0][0].callback_data,log.length];
+ };
+ const first=await choose();
+ assert.equal(actions.length,0);
+ await tap(first[0].replace('apply:','dismiss:'),first[1]);await tap(...first);
+ const expired=await choose();advance(120000);await tap(...expired);
+ const revoked=await choose();await app.control({action:'manage-off'});await tap(...revoked);
+ assert.equal(actions.length,0);
+ await app.control(grant);
+ const valid=await choose();
+ await Promise.all([tap(...valid),tap(...valid)]);
+ assert.deepEqual(actions,[['ETHUSDT',true]]);
+ await app.control({action:'stop'});assert.equal(app.status().managing,false);
+});

@@ -167,3 +167,32 @@ test('Telegram new symbol uses saved default, verifies cross, protects MARKET an
  assert.equal(fx.algos.length,4);assert.equal(fx.orders.size,1);
  assert.throws(()=>trader.preview(signal));
 });
+
+test('Telegram AUTO OFF preserves protection, rejects stale commands, removes only after verified flat',async t=>{
+ const dir=setup(t),fx=mock(),base=mock('BTCUSDT');
+ const btc=new BrowserFutures({dataDir:dir,credentialVault:vault(),transportFactory:()=>base.api});
+ await btc.connect({apiKey:'fake-key-123',apiSecret:'fake-secret-123',environment:'production'});
+ const p=new UnifiedPortfolio({dataDir:dir,btc});
+ const s=p.createPeer('ETHUSDT');
+ p.rows.push({symbol:s.symbol,selected:true});
+ s.transportFactory=()=>fx.api;
+ await p.connectPeer(s);
+ const trader=new TelegramEntry(p),row=()=>trader.autoRows()[1],ok=()=>{};
+ await s.arm('CHAP NHAN BTC FUTURES',100);
+ const stale=row();
+ await s.signal({side:'LONG',barTime:900000},true);
+ const qty=fx.state.qty;
+ assert.match(await trader.manage(row(),true,ok),/Chưa xóa/);
+ assert.equal(s.armed,false);assert.equal(p.get(s.symbol),s);
+ assert.equal(fx.state.qty,qty);assert.equal(fx.algos.length,4);
+ await assert.rejects(trader.manage(stale,true,ok));
+ await assert.rejects(trader.manage(trader.autoRows()[0],true,ok));
+ s.activeProtection=null;
+ assert.match(await trader.manage(row(),true,ok),/Chưa xóa/);
+ fx.state.qty=0;fx.algos.length=0;
+ let checks=0;
+ assert.match(await trader.manage(row(),true,()=>{if(++checks>2)throw Error('revoked');}),/Chưa xóa/);
+ assert.equal(p.get(s.symbol),s);
+ assert.match(await trader.manage(row(),true,ok),/Đã xóa/);
+ assert.equal(p.get(s.symbol),null);
+});

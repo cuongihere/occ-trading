@@ -334,11 +334,12 @@ export class UnifiedPortfolio{
   catch(e){this.log(symbol,'READONLY_CONNECT_FAILED',e.message);}
   return this.status();
  }
- async remove(symbol){
+ async remove(symbol,assertCurrent=()=>{}){
   const s=this.peers.get(symbol);
   if(!s)throw Error('Không có coin trong danh sách');
   const api=s.api;
   const assertRemovable=()=>{
+   assertCurrent();
    if(this.peers.get(symbol)!==s||s.armed||s.autoEnableRequest||s.busy||s.pendingLimit||s.adoptedEntries||s.activeProtection||s.previousProtection||s.halted)
     throw Error('Coin có vị thế hoặc checkpoint chưa đối soát; không được xóa');
    if(!api||s.api!==api)throw Error('Phải kết nối và xác minh Binance trước khi xóa coin');

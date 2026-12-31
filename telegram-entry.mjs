@@ -22,6 +22,42 @@ export class TelegramEntry{
   const b=this.p.btc;
   return b.environment==='production'&&b.api?.key&&b.api.secret&&!b.connecting?b.api:null;
  }
+ autoRows(){
+  return [...this.p.sessions()].map(([symbol,s])=>({
+   symbol,s,epoch:s.armEpoch,request:s.autoEnableRequest,api:s.api,
+   state:s.armed?'ON':s.autoEnableRequest?'CHỜ':'OFF',
+   note:s.halted?'Cần đối soát':s.pendingLimit?'LIMIT chờ':s.activeProtection?'Có SL/TP':s.previousProtection?'Cần xác minh':''
+  }));
+ }
+ async manage(row,remove,current){
+  const p=this.p,{s,symbol,api}=row;
+  let epoch=row.epoch,request=row.request;
+  const guard=()=>{
+   current();
+   check(p.get(symbol)===s&&s.api===api&&s.armEpoch===epoch&&s.autoEnableRequest===request);
+   if(api)check(api.key===this.account()?.key&&api.secret===this.account()?.secret);
+  };
+  guard();
+  check(!remove||symbol!=='BTCUSDT');
+  if(s.armed||request||(!remove&&s.pendingLimit)){
+   // Same OFF action as the desktop. Disarm immediately, even during preflight.
+   const stopping=p.disable(symbol);
+   epoch++;request=null;
+   try{await stopping;}catch{return 'Kiểm tra AUTO và LIMIT trên Binance. Chưa xác nhận hủy LIMIT.';}
+   guard();
+  }
+  check(!s.armed&&!s.autoEnableRequest);
+  if(!remove)return 'AUTO OFF · Giữ vị thế và SL/TP hiện có.';
+  try{
+   await p.serial(()=>p.remove(symbol,()=>{
+    guard();idle(s);
+   }));
+   return 'Đã xóa khỏi danh sách. Giữ cấu hình và lịch sử.';
+  }catch{
+   if(p.get(symbol)!==s||s.armed||s.autoEnableRequest)throw Error('Trạng thái mã đã đổi');
+   return 'AUTO OFF · Chưa xóa. Kiểm tra vị thế, lệnh chờ và đối soát trên OCC.';
+  }
+ }
  preview(signal){
   const p=this.p,{symbol,side}=signal,s=p.get(symbol);
   check(this.account()&&/^[A-Z0-9]+USDT$/.test(symbol)&&['LONG','SHORT'].includes(side)&&
