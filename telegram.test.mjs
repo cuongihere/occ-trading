@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {TelegramMarket} from './telegram-market.mjs';
+import {TelegramOCC} from './telegram.mjs';
+import {M15,H4} from './occ-signal-engine.mjs';
+function fixture(){
+ let now=H4*400+3000;
+ const log=[],vault={exists:()=>!!vault.saved,save:v=>vault.saved=v,load:()=>vault.saved,delete:()=>vault.saved=null};
+ const app=new TelegramOCC({vault,clock:()=>now,send:async(token,method,p)=>{
+  log.push({method,p});
+  if(method==='getMe')return {is_bot:true,username:'mock_bot'};
+  if(method==='sendMessage')return {message_id:log.length};
+  if(method==='getUpdates')return [];
+ }});
+ const start={action:'start',token:'123456789:'+'T'.repeat(32),remember:true};
+ const pair=async()=>{
+  const r=await app.control(start);
+  const msg={chat:{type:'private',id:123456},from:{id:123456},text:'/start '+r.code};
+  await app.update({message:{...msg,chat:{type:'group',id:123456}}});
+  assert.equal(app.chat,null);
+  await app.update({message:msg});
+  assert.equal(app.chat,'123456');
+ };
+ return {app,log,pair,start,vault,now:()=>now,advance:ms=>now+=ms};
+}
+test('Only private owner and original Telegram alert can select a coin, once',async()=>{
+ const {app,log,pair,start,now}=fixture();await pair();
+ assert.ok(!JSON.stringify(app.status()).includes(start.token));
+ const signal=Object.freeze({symbol:'NEARUSDT',time:now(),side:'LONG',candleClose:2.3});
+ app.enqueue(signal);await app.flush();
+ const data=log.at(-1).p.reply_markup.inline_keyboard[0][0].callback_data;
+ const cb={id:'a',data,from:{id:123456},message:{chat:{type:'private',id:123456},message_id:log.length}};
+ for(const bad of [{from:{id:33}},{message:{...cb.message,message_id:1}},{data:'pick:NEARUSDT'}]){
+  await app.update({callback_query:{...cb,...bad}});assert.equal(app.selection,null);
+ }
+ await app.update({callback_query:cb});assert.equal(app.selection.symbol,'NEARUSDT');
+ app.selection=null;await app.update({callback_query:cb});assert.equal(app.selection,null);
+});
+test('Expiry, stop, vault restore and deletion',async()=>{
+ const {app,log,pair,now,advance,vault}=fixture();await pair();
+ app.enqueue({symbol:'TAOUSDT',side:'SHORT',time:now(),candleClose:300});await app.flush();
+ const data=log.at(-1).p.reply_markup.inline_keyboard[0][0].callback_data;
+ advance(120000);
+ await app.update({callback_query:{data,from:{id:123456},message:{chat:{type:'private',id:123456},message_id:log.length}}});
+ assert.equal(app.selection,null);
+ await app.control({action:'stop'});assert.equal(app.token,null);
+ await app.control({action:'start',remember:false});assert.equal(app.chat,'123456');
+ await app.control({action:'forget'});assert.equal(vault.exists(),false);assert.equal(app.market,null);
+});
+test('Scanner: no warmup signal, live M15 once per contract, no Square daily limit',async()=>{
+ let now=400*H4+4000;const out=[];
+ const info={symbols:Array.from({length:25},(_,i)=>({symbol:'X'+i+'USDT',status:i===24?'BREAK':'TRADING',contractType:'PERPETUAL',quoteAsset:'USDT',marginAsset:'USDT'}))};
+ const scan=new TelegramMarket({clock:()=>now,emit:s=>out.push(s),get:async(path,q)=>{
+  if(path==='exchangeInfo')return info;
+  const dt=q.interval==='4h'?H4:M15,end=q.endTime+1;
+  return Array.from({length:q.limit},(_,i)=>{
+   const t=end+(i-q.limit)*dt;
+   return [t,100,102,99,t===400*H4&&dt===M15?101:100,1,t+dt-1];
+  });
+ }});
+ await scan.tick();assert.equal(out.length,0);assert.equal(scan.stats.ready,24);
+ now+=M15;await Promise.all([scan.tick(),scan.tick()]);await scan.tick();
+ assert.equal(out.length,24);assert.equal(out[0].side,'LONG');assert.equal(new Set(out.map(x=>x.symbol)).size,24);
+ scan.stop();now+=M15;await scan.tick();assert.equal(out.length,24);
+});

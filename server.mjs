@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {TelegramOCC} from './telegram.mjs';
 import {openTests} from './backtest-store.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {OCCSignalEngine} from './occ-signal-engine.mjs';
@@ -48,6 +49,7 @@ const browserFutures=new BrowserFutures({dataDir:dir});
 const entryComparisons=new EntryComparisons(dir);
 const quoteStream=new MarketQuoteStream(symbol=>portfolio.marketSnapshot(symbol));
 const portfolio=new UnifiedPortfolio({dataDir:dir,btc:browserFutures,entryComparisons,onMarketQuote:symbol=>quoteStream.publish(symbol)});
+const telegram=new TelegramOCC({dir,configured:s=>!!portfolio.get(s)});
 const liveSignalEngine=new OCCSignalEngine();
 const btcComparison=portfolio.comparisonMarket('BTCUSDT');
 const btcMarketQuote=new BtcMarketQuote();
@@ -240,6 +242,7 @@ async function handleRequest(req,res){
    finally{readingBodies.delete(req);}
    if(closing){res.writeHead(409);return res.end(JSON.stringify({error:'Server OCC đang dừng.'}));}
    const p=JSON.parse(body||'{}');
+   if(req.url==='/control/telegram')return res.end(JSON.stringify(await telegram.control(p)));
    if(req.url==='/control/backtests')return res.end(JSON.stringify(historyStore().update(p)));
    if(req.url==='/control/app/restart'||req.url==='/control/app/stop'){
     if(req.headers['x-occ-lifecycle']!==lifecycleToken){
@@ -366,6 +369,14 @@ async function handleRequest(req,res){
  if(req.headers.origin&&!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.origin)){res.writeHead(403);return res.end('Local read-only access only');}
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.url==='/'){res.writeHead(302,{Location:'/binance'});return res.end();}
+ if(req.url==='/telegram'){
+  res.setHeader('Content-Type','text/html;charset=utf-8');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
+  return res.end(readFileSync(new URL('./telegram.html',import.meta.url)));
+ }
+ if(req.url==='/api/telegram'){
+  res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(telegram.status()));
+ }
  if(req.url==='/api/backtests'){
   res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(historyStore().list()));
  }
@@ -432,7 +443,7 @@ async function handleRequest(req,res){
  }
  if(new URL(req.url,'http://localhost').pathname==='/api/unified/status'){
   res.setHeader('Content-Type','application/json;charset=utf-8');
-  return res.end(JSON.stringify(portfolio.status()));
+  return res.end(JSON.stringify({...portfolio.status(),telegramSelection:telegram.selection}));
  }
  if(new URL(req.url,'http://localhost').pathname.startsWith('/api/unified/')){
   res.setHeader('Content-Type','application/json;charset=utf-8');
@@ -511,6 +522,7 @@ periodically('LIMIT monitor',2500,()=>portfolio.pollLimits());
 periodically('Futures account refresh',25000,()=>browserFutures.refreshAccountOverview());
 periodically('Unified OCC monitor',15000,()=>portfolio.monitor());
 periodically('OCC auto reconciliation',15*60*1000,()=>portfolio.reconcileAll());
+periodically('Telegram OCC',500,()=>telegram.tick());
 periodically('Square List 1 Scanner',60000,()=>watchlistScanner.tick());
 periodically('Square ALL Scanner',60000,()=>allScanner.tick());
 periodically('Binance OCC history',60000,()=>browserFutures.refreshRealHistory());
@@ -544,6 +556,7 @@ async function finishShutdown(state,acknowledged){
  // Fence queued signals and stop new monitoring runs. A dispatched entry must
  // finish its protection/checkpoint before disconnecting its signed session.
  portfolio.stopFeeds();quoteStream.close();
+ telegram.reset();
  watchlistScanner.stop();allScanner.stop();
  for(const request of readingBodies)if(!request.complete)request.destroy();
  await Promise.allSettled([...activeWork,portfolio.lock,watchlistScanner.running,allScanner.running]);

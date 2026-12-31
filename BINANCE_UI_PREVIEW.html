@@ -947,6 +947,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
  <nav class="workspaceTabs" role="tablist" aria-label="Không gian làm việc">
   <button type="button" id="liveTradeTab" role="tab" aria-selected="true" aria-controls="liveTradePanel">Giao dịch</button>
   <button type="button" id="entryComparisonTab" role="tab" aria-selected="false" aria-controls="entryComparisonPanel" tabindex="-1">So sánh vào lệnh</button>
+  <a href="/telegram" target="_blank" rel="noopener" style="padding:6px;color:#7acfff;font-weight:600;text-decoration:none">Telegram</a>
   <a href="/backtest" target="_blank" rel="noopener" style="padding:6px;color:#94edd2;font-weight:600;text-decoration:none">Backtest</a>
    <button type="button" id="squareTab" role="tab" aria-selected="false" aria-controls="squarePanel" tabindex="-1">Binance Square</button>
  </nav>
@@ -969,6 +970,7 @@ body:has(#entryComparisonPanel:not([hidden])){overflow:visible!important}
 <aside class="terminalWatch"><div class="terminalHeading"><span>THỊ TRƯỜNG</span><small>USDⓈ-M</small></div><section class="symbolStrip" aria-label="Chọn coin giao dịch">
  <div id="symbolTabs" class="symbolTabs"><button type="button" class="active">BTCUSDT</button></div>
  <div class="symbolActions">
+  <span id="telegramChoice" class="small" hidden></span>
   <input id="addSymbolInput" type="text" placeholder="XAU, BTC, ETH..." aria-label="Thêm mã Futures">
   <button id="addSymbolBtn" type="button" class="minor">+ Thêm mã</button>
   
@@ -2123,6 +2125,7 @@ setInterval(squareRefresh,30000);
 // every additional symbol uses the SAME protected OCC executor and chart.
 const unifiedUI=(()=>{
  const el=id=>document.getElementById(id);
+ let lastTelegramChoice=null;
  let selected='BTCUSDT',model=null,analysis=null,loading=false,lastRead=0,positionReadId=0,watchSignature='';
  let quoteStream=null,quoteExpiry=null;
  // Match the local WebSocket cache expiry even if the connection stalls silently.
@@ -2382,6 +2385,14 @@ const unifiedUI=(()=>{
   if(loading)return;loading=true;
   try{
    model=await get('/api/unified/status');
+   const pick=model.telegramSelection;
+   if(pick&&!document.querySelector('dialog[open]')&&pick.id!==lastTelegramChoice&&Date.now()-pick.time<120000){
+    lastTelegramChoice=pick.id;
+    const text=el('telegramChoice');text.hidden=false;
+    text.textContent='Telegram · '+pick.symbol+' '+pick.side+' · '+pick.price;
+    if(model.rows.some(x=>x.symbol===pick.symbol))choose(pick.symbol);
+    else {el('addSymbolInput').value=pick.symbol;text.textContent+=' · Cần thêm mã';}
+   }else if(!pick&&lastTelegramChoice){el('telegramChoice').hidden=true;lastTelegramChoice=null;}
    if(!model.rows.some(x=>x.symbol===selected)){selected='';choose('BTCUSDT');}
    render();
    if(selected!=='BTCUSDT'&&Date.now()-lastRead>15000)await readSelected();

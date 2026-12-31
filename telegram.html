@@ -1,0 +1,52 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCC · Telegram</title>
+<style>
+body{margin:5vh auto;padding:0 18px;max-width:800px;background:#09111a;color:#e1ecf5;font:15px/1.6 system-ui}section{border:1px solid #2a4054;border-radius:12px;margin:18px 0;padding:20px;background:#111f2c}h1,h2,p{margin:0 0 12px}h2{font-size:17px}p,li{color:#b6c8d8}b,a,output{color:#8eebcb}input,button{background:#0a1622;color:#eef7ff;padding:10px;border:1px solid #345069;border-radius:6px;font:inherit;margin:5px 5px 5px 0}input[type=password]{width:95%}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}#start{background:#85e2bc;color:#09111a;font-weight:bold}code{user-select:all;overflow-wrap:anywhere}progress{width:100%;accent-color:#80dfc2}#err{color:#ff9999}label{display:block}
+</style>
+<h1>OCC / Telegram</h1>
+<p>Quét toàn sàn Binance USDⓈ-M · Nến đóng M15 · Không cần bật AUTO</p>
+<section><h2>1 · Kết nối bot riêng</h2>
+<ol><li>Mở @BotFather trên Telegram, gửi <b>/newbot</b> và tạo bot riêng cho OCC.</li>
+<li>Dán token vào ô dưới đây. Không chia sẻ token hoặc mã ghép với người khác.</li>
+<li>Bấm Kết nối rồi gửi lệnh ghép hiển thị bên dưới trong chat riêng với bot.</li></ol>
+<input id="token" type="password" autocomplete="off" placeholder="Bot Token · để trống nếu đã lưu" aria-label="Bot Token">
+<label><input type="checkbox" id="remember"> Lưu mã hóa bằng tài khoản Windows hiện tại</label>
+<button id="start">Kết nối và quét</button><button id="test" disabled>Gửi tin thử</button><button id="stop">Dừng</button><button id="forget">Xóa kết nối</button>
+<p id="pair" hidden>Gửi cho <b id="bot"></b> trong 5 phút <br><code id="command"></code></p>
+<output id="msg"></output></section>
+<section><h2>2 · Trạng thái quét</h2>
+<b id="state"></b><progress id="bar" max="1" value="0"></progress>
+<p id="stats"></p><p id="err"></p>
+<p>Lần đầu chỉ đồng bộ. Khi nến M15 mới đóng, bot gom tín hiệu LONG/SHORT thành các tin nhắn có nút chọn từng mã. Nút hết hạn sau 120 giây tính từ lúc đóng nến.</p>
+<p>Giữ OCC chạy và mở màn hình Giao dịch trên máy. Chọn mã từ Telegram để xem mã đã có hoặc điền sẵn ô Thêm mã. Không tự đặt lệnh, bật AUTO hay thay đổi SL/TP. Sau khi khởi động lại OCC, bấm Kết nối để quét tiếp.</p></section>
+<script>
+const $=id=>document.getElementById(id);
+let busy=false;
+function show(s){
+ $('state').textContent=s.enabled?'Đang quét · @'+s.username:s.pairing?'Chờ ghép chat riêng':'Đã dừng'+(s.stored?' · Có token đã lưu':'');
+ $('start').disabled=busy||s.enabled||s.pairing;$('test').disabled=busy||!s.connected;
+ if(s.code){$('command').textContent='/start '+s.code;$('bot').textContent='@'+s.username;$('pair').hidden=false;}
+ if(!s.pairing){$('pair').hidden=true;$('command').textContent='';}
+ const d=s.stats||{};
+ $('bar').max=d.total||1;$('bar').value=d.scanned||0;
+ $('stats').textContent=d.total?[(d.initial?'Đồng bộ':'M15')+' · '+new Date(d.end).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})+' VN',d.scanned+'/'+d.total+' mã',d.errors+' lỗi',d.signals+' tín hiệu',s.sent+' đã gửi trong phiên'].join(' · '):'';
+ $('err').textContent=[s.error,d.error,s.blocked>Date.now()?'Tạm dừng đến '+new Date(s.blocked).toLocaleTimeString():''].filter(Boolean).join(' · ');
+}
+async function refresh(){
+ try{const r=await fetch('/api/telegram');const data=await r.json();if(!busy)show(data);}
+ catch{$('err').textContent='Mất kết nối với OCC';}
+}
+for(const action of ['start','test','stop','forget'])$(action).onclick=async()=>{
+ if(busy||action==='forget'&&!confirm('Dừng quét và xóa token đã lưu?'))return;
+ busy=true;$('msg').textContent='Đang xử lý…';
+ try{
+  const body={action};
+  if(action==='start'){body.token=$('token').value.trim();body.remember=$('remember').checked;}
+  $('token').value='';
+  const r=await fetch('/control/telegram',{method:'POST',headers:{'Content-Type':'application/json','x-occ-local':'1'},body:JSON.stringify(body)});
+  const data=await r.json();if(!r.ok)throw Error(data.error);
+  busy=false;show(data);$('msg').textContent=action==='test'?'Đã gửi tin thử.':'';
+ }catch(e){$('msg').textContent=e.message;}finally{busy=false;}
+};
+refresh();setInterval(refresh,2500);
+</script></html>

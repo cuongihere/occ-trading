@@ -1,0 +1,136 @@
+import {randomBytes} from 'node:crypto';
+import {resolve} from 'node:path';
+import {WindowsCredentialVault} from './futures-credential-vault.mjs';
+import {TelegramMarket} from './telegram-market.mjs';
+const nonce=()=>randomBytes(12).toString('hex');
+const vn=t=>new Date(t+25200000).toISOString().slice(11,16);
+async function api(token,method,body,signal){
+ let result;
+ try{
+  const response=await fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',
+   redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(24000)]),
+   headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  result=await response.json();
+ }catch{throw Error('Không kết nối được Telegram');}
+ if(!result.ok)throw Error(result.error_code===409?'Bot đang dùng webhook hoặc được app khác sử dụng':'Telegram lỗi '+result.error_code);
+ return result.result;
+}
+export class TelegramOCC{
+ constructor({dir,clock=Date.now,send=api,vault=new WindowsCredentialVault(resolve(dir,'telegram.dpapi')),configured=()=>false}){
+  this.clock=clock;this.send=send;this.vault=vault;this.configured=configured;
+  this.error='';this.reset();
+ }
+ reset(){
+  this.abort?.abort();this.market?.stop();this.abort=new AbortController();
+  this.token=null;this.chat=null;this.pair=null;this.pending=new Map();this.queue=[];
+  this.offset=0;this.selection=null;this.market=null;this.polling=false;this.sending=false;
+  this.nextPoll=0;this.nextSend=0;this.sent=0;
+ }
+ call(method,body){return this.send(this.token,method,body,this.abort.signal);}
+ status(){
+  return {connected:!!this.chat,stored:this.vault.exists(),enabled:!!this.market,
+   pairing:!!this.pair,username:this.username,stats:this.market?.stats,error:this.error,
+   sent:this.sent,blocked:this.market?.blocked||0};
+ }
+ async control(p){
+  if(p.action==='forget'){this.reset();this.vault.delete();this.error='';this.username=null;}
+  else if(p.action==='stop'){this.reset();this.error='';}
+  else if(p.action==='start'){
+   if(this.token)throw Error('Dừng phiên Telegram trước khi kết nối lại');
+   if(p.remember!==true&&p.remember!==false)throw Error('Thiếu lựa chọn lưu token');
+   const saved=p.token?null:this.vault.load();
+   const token=p.token||saved?.apiKey;
+   if(typeof token!=='string'||!/^\d{5,16}:[\w-]{25,100}$/.test(token))throw Error('Kiểm tra Bot Token');
+   this.reset();this.error='';this.token=token;
+   const generation=this.abort;
+   try{
+    const bot=await this.call('getMe',{});
+    if(generation!==this.abort)return this.status();
+    if(!bot?.is_bot||!bot.username)throw Error('Bot không hợp lệ');
+    this.username=bot.username;
+    if(saved)this.activate(saved.apiSecret.slice(5));
+    else{
+     this.pair={code:nonce(),until:this.clock()+300000,remember:p.remember};
+     return {...this.status(),code:this.pair.code};
+    }
+   }catch(e){if(generation===this.abort)this.reset();throw e;}
+  }else if(p.action==='test'){
+   if(!this.chat)throw Error('Chưa ghép Telegram');
+   await this.call('sendMessage',{chat_id:this.chat,text:'OCC · Đã kết nối. Nút chọn mã chỉ gửi lựa chọn về máy chạy OCC.'});
+  }else throw Error('Thao tác Telegram không hợp lệ');
+  return this.status();
+ }
+ activate(chat){
+  if(!/^[1-9]\d{0,15}$/.test(chat))throw Error('Chat riêng không hợp lệ');
+  this.chat=chat;this.pair=null;
+  this.market=new TelegramMarket({clock:this.clock,emit:s=>this.enqueue(s)});
+ }
+ enqueue(signal){
+  if(!this.chat||signal.time>this.clock()||this.clock()-signal.time>=120000)return;
+  const id=nonce();
+  this.pending.set(id,{...signal});this.queue.push(id);
+ }
+ async flush(){
+  if(this.sending||!this.chat||this.clock()<this.nextSend)return;
+  for(const [id,s] of this.pending)if(this.clock()-s.time>=120000)this.pending.delete(id);
+  const ids=this.queue.splice(0,8).filter(id=>this.pending.has(id));
+  if(!ids.length)return;
+  this.sending=true;
+  const generation=this.abort;
+  try{
+   const rows=ids.map(id=>this.pending.get(id));
+   const text=['OCC · M15 · '+vn(rows[0].time)+' VN',...rows.map(s=>
+    (s.side==='LONG'?'🟢 ':'🔴 ')+s.symbol+' '+s.side+' · '+s.candleClose),
+    'Chọn mã trên máy OCC · hiệu lực 120 giây từ lúc đóng nến.'].join('\n');
+   const reply_markup={inline_keyboard:rows.map((s,i)=>[{text:'Chọn '+s.symbol+' · '+s.side,callback_data:'pick:'+ids[i]}])};
+   const sent=await this.call('sendMessage',{chat_id:this.chat,text,reply_markup});
+   if(generation===this.abort){
+    for(const s of rows)s.messageId=sent.message_id;
+    this.sent+=rows.length;
+   }
+  }catch(e){if(generation===this.abort)this.error=e.message+' · Không gửi được '+ids.length+' tín hiệu';}
+  finally{if(generation===this.abort){this.sending=false;this.nextSend=this.clock()+1050;}}
+ }
+ async update(u){
+  const m=u.message;
+  if(this.pair&&this.clock()<this.pair.until&&m?.chat?.type==='private'&&m.from?.id===m.chat.id&&!m.from.is_bot&&m.text==='/start '+this.pair.code){
+   const chat=String(m.chat.id);
+   if(this.pair.remember)this.vault.save({apiKey:this.token,apiSecret:'chat:'+chat});
+   else this.vault.delete();
+   this.activate(chat);
+   await this.call('sendMessage',{chat_id:chat,text:'Đã ghép OCC. Đang đồng bộ toàn sàn USDT-M. Chỉ báo tín hiệu M15 mới.'});
+   return;
+  }
+  const cb=u.callback_query;
+  if(!cb)return;
+  const id=/^pick:([a-f0-9]{24})$/.exec(cb.data)?.[1],s=this.pending.get(id);
+  const allowed=this.chat&&cb.message?.chat?.type==='private'&&String(cb.from?.id)===this.chat&&String(cb.message.chat.id)===this.chat;
+  let text='Nút không hợp lệ hoặc đã hết hạn';
+  if(allowed&&s&&s.messageId&&s.messageId===cb.message.message_id&&this.clock()>=s.time&&this.clock()-s.time<120000){
+   this.pending.delete(id);
+   this.selection={id,symbol:s.symbol,time:s.time,side:s.side,price:s.candleClose};
+   text=this.configured(s.symbol)?'Đã chọn '+s.symbol+' trên OCC. Chưa gửi lệnh.':'Đã điền '+s.symbol+' trên OCC. Cần thêm mã và cài thông số.';
+  }
+  await this.call('answerCallbackQuery',{callback_query_id:cb.id,text,show_alert:true});
+ }
+ async poll(){
+  if(this.polling||!this.token||this.clock()<this.nextPoll)return;
+  const generation=this.abort;
+  this.polling=true;
+  try{
+   const updates=await this.call('getUpdates',{offset:this.offset,timeout:12,allowed_updates:['message','callback_query']});
+   for(const u of updates){
+    if(generation!==this.abort)return;
+    this.offset=u.update_id+1;
+    await this.update(u);
+   }
+  }catch(e){if(generation===this.abort){this.error=e.message;this.nextPoll=this.clock()+10000;}}
+  finally{if(generation===this.abort)this.polling=false;}
+ }
+ async tick(){
+  if(!this.token)return;
+  if(this.pair&&this.pair.until<=this.clock()){this.reset();this.error='Mã ghép đã hết hạn';return;}
+  if(this.selection&&this.clock()-this.selection.time>=120000)this.selection=null;
+  await Promise.all([this.market?.tick(),this.flush(),this.poll()]);
+ }
+}
